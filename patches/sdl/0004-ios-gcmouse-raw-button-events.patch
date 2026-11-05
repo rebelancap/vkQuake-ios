@@ -1,0 +1,45 @@
+diff --git a/src/video/uikit/SDL_uikitevents.m b/src/video/uikit/SDL_uikitevents.m
+index 2a22347..d764ae2 100644
+--- a/src/video/uikit/SDL_uikitevents.m
++++ b/src/video/uikit/SDL_uikitevents.m
+@@ -306,8 +306,38 @@ static bool SetGCMouseRelativeMode(bool enabled)
+ 
+ static void OnGCMouseButtonChanged(SDL_MouseID mouseID, Uint8 button, BOOL pressed)
+ {
+-    Uint64 timestamp = SDL_GetTicksNS();
+-    SDL_SendMouseButton(timestamp, SDL_GetMouseFocus(), mouseID, button, pressed);
++    /* vkQuake-ios patch 0004 (issue #6, "fire sticks on / a click is ignored"):
++     * this runs on the mouse's own dispatch queue (see handlerQueue below), one
++     * queue per GCMouse, while the main thread runs the rest of SDL's mouse code.
++     * SDL_SendMouseButton() is not safe there: it filters every edge through
++     * unsynchronized per-source button state in an array that the main thread
++     * reallocs (first motion from a new source) and memmoves (SDL_RemoveMouse,
++     * whenever iPadOS re-enumerates a mouse). One lost write and SDL drops the
++     * release (the button stays down until the next click) or drops the next
++     * press (a click that does nothing).
++     *
++     * So deliver the raw edge and nothing else: SDL_PushEvent() is thread-safe,
++     * and the application, which consumes events on one thread, keeps the
++     * per-device button state itself (event.button.which is the device, and
++     * SDL_EVENT_MOUSE_REMOVED tells it when one goes away). SDL's own button
++     * state is no longer updated for GCMouse devices.
++     */
++    SDL_Event event;
++    SDL_Mouse *mouse = SDL_GetMouse();
++    SDL_Window *focus = mouse->focus;
++    float x = mouse->x, y = mouse->y; /* plain reads; SDL_GetMouseState() walks the source array */
++
++    SDL_zero(event);
++    event.type = pressed ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
++    event.common.timestamp = SDL_GetTicksNS();
++    event.button.windowID = focus ? SDL_GetWindowID(focus) : 0;
++    event.button.which = mouseID;
++    event.button.button = button;
++    event.button.down = pressed ? true : false;
++    event.button.clicks = 1;
++    event.button.x = x;
++    event.button.y = y;
++    SDL_PushEvent(&event);
+ }
+ 
+ static void OnGCMouseConnected(GCMouse *mouse) API_AVAILABLE(macos(11.0), ios(14.0), tvos(14.0))

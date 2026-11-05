@@ -335,6 +335,19 @@ void VKQ_iOS_MouseDiag (void)
 					(long)ws.interfaceOrientation, ws.screen == UIScreen.mainScreen ? 1 : 0, (int)sb.size.width, (int)sb.size.height, (int)wb.size.width,
 					(int)wb.size.height, win.isKeyWindow ? 1 : 0, NSStringFromClass (vc.class).UTF8String,
 					(unsigned long)UIApplication.sharedApplication.connectedScenes.count);
+		// Issue #6: one line per GCMouse — the low 16 bits of the object (the
+		// `dev=` in the engine's button history above) and what it reports held
+		// right now, so a paste shows which device a stray edge came from.
+		if (@available(iOS 14.0, *))
+		{
+			for (GCMouse *m in GCMouse.mice)
+			{
+				GCMouseInput *in = m.mouseInput;
+				Con_Printf ("  mouse dev=%04x \"%s\" (%s) L=%d M=%d R=%d aux=%lu\n", (unsigned)((uintptr_t)m & 0xffff), (m.vendorName ?: @"?").UTF8String,
+							(m.productCategory ?: @"?").UTF8String, in.leftButton.pressed ? 1 : 0, in.middleButton.pressed ? 1 : 0, in.rightButton.pressed ? 1 : 0,
+							(unsigned long)in.auxiliaryButtons.count);
+			}
+		}
 		Con_Printf ("  frames: display link %s; screen maxfps=%ld\n", vkq_link_desc ().UTF8String, (long)ws.screen.maximumFramesPerSecond);
 		Con_Printf ("  drawable: %s\n", vkq_drawable_desc ().UTF8String);
 		NSLog (@"[vkquake] vkq_mouse: mice=%lu kb=%d lock=%@ prefers=%d state=%ld orient=%ld main=%d screen=%@ window=%@ key=%d vc=%@", (unsigned long)mice, kb, lock, prefers,
