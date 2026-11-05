@@ -5,10 +5,33 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. Next OTA dev builds are 1.2.3.1, 1.2.3.2, … Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.1 (52)** from branch `issue6-mouse-buttons` (530566c, NOT merged to main, no GitHub release); next dev build is 1.2.3.2. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-04 night) — #6: 1.2.2 console spam → v1.2.3 RELEASED
+## Last round (2026-11-05) — #6 reopened by reporter: 1.2.3.1 test build (branch `issue6-mouse-buttons`)
+- Reporter on 1.2.3: stuck fire "same regularity", NEW: some clicks ignored, fire feels laggy.
+- Diagnosis (by reading, not reproduced — sim has no GCMouse): SDL's GCMouse button handlers
+  run on a private dispatch queue per mouse and call SDL_SendMouseButton, which filters edges
+  through unsynchronized per-source state in an array the main thread reallocs/memmoves
+  (SDL_RemoveMouse on re-enumeration). Lost write → dropped release (stuck) or dropped next
+  press (eaten click). The 1.2.3 guard released the ENGINE key only, leaving SDL's source
+  "down" → SDL discarded the next press: that is the new eaten-click symptom.
+- Fix (530566c): SDL patch 0004 pushes the raw edge (SDL_PushEvent, which=device) instead of
+  SDL_SendMouseButton; patch 0040 rewritten + renamed `0040-ios-hardware-mouse-buttons`:
+  per-device button table on the main thread (in_sdl.c IN_HwMouseButtonEvent /
+  IN_HwMouseRemoved on SDL_EVENT_MOUSE_REMOVED), polled guard kept (6 frames) and now clears
+  the table; `vkq_mouse` prints a 40-entry button history + one line per GCMouse;
+  `vkq_fakehwmouse` test command. SDL rebuilt for ios / visionos / ios-sim deps.
+- Verified: ios+vr syntax checks OK; scripts/sim-verify-hwmouse.sh PASS on iPhone Air lane 2
+  (duplicate device, removal-while-held, next click not swallowed, stray up);
+  artifacts/sim/2026-11-05-ios-hwmouse-held.png (e1m1, shells 25→21). Sim shut down.
+- Published with OTA_PUBLIC_GATE=1 (no Remote Console); served IPA == export, 1.2.3.1/52.
+  Attachable copy: build/ota/vkQuake-1.2.3.1-iOS.ipa; reply draft: build/reply-6-1.2.3.1.md
+  (Austin uploads the IPA and posts; `<link>` placeholder). visionOS SDL sim deps NOT rebuilt.
+- "Laggy fire" has no identified cause; nothing in the click→shot path changed. Wait for
+  the reporter's vkq_mouse history if anything recurs.
+
+## Previous round (2026-11-04 night) — #6: 1.2.2 console spam → v1.2.3 RELEASED
 - Reporter on 1.2.2: "mouse button N released by the engine (the mouse never reported the
   release)" printed on EVERY mouse click (buttons 1 and 3). Cause: GCMouse's polled
   `pressed` flips on the HID thread; SDL's up event rides a handler block queued to the
@@ -199,10 +222,12 @@ DECISIONS.md is gitignored (local-only).
 - Austin: paste build/reply-7-1.2.2.md on #7, build/reply-6-1.2.2.md on #6 and close it,
   build/reply-8-1.2.2.md on #8 and close it (gh posting was denied to the session).
   Default if not done: issues stay open with the release live.
-- Stuck fire (#6/#7): if the reporter sees it again on 1.2.2, ask for a condump — the guard
-  prints "mouse button N released by the engine" when it fires. If it never prints and
-  the bug recurs, the GCMouse-churn theory is wrong too; next suspect is the GCMouse
-  handler queue vs SDL event ordering.
+- #6 test build 1.2.3.1: Austin uploads build/ota/vkQuake-1.2.3.1-iOS.ipa, posts
+  build/reply-6-1.2.3.1.md on #6 (fill `<link>`) and reopens it. Default if not done:
+  build stays on the hub only, issue unanswered.
+- #6: merge `issue6-mouse-buttons` to main / release as 1.2.4 only after the reporter
+  confirms (Austin's call). Default: branch stays unmerged. If it recurs on 1.2.3.1,
+  read the `vkq_mouse` button history (D/U/R/G lines, dev=, key before>after, poll=).
 - Pointer lock on an external display: iPadOS declines; only the split-scene idea (input
   window on the iPad panel) remains. Default: not pursued unless the reporter pushes.
 - #8 is confirmed fixed by the reporter on 1.2.1.3; close it at the 1.2.2 release.
@@ -211,5 +236,6 @@ DECISIONS.md is gitignored (local-only).
 - VR docs on `vr-notes-private`: default keep local, never push.
 
 ## Live claims
-None. No agents running; iPad Air 13" sim (D804DBF5) shut down; tree clean (untracked
-.claude/, docs/IOS-AUDIO-SESSION-GUIDE.md pre-existing). `main` = `origin/main` = v1.2.2.
+None. No agents running; iPhone Air sim (lane 2) shut down. Branch `issue6-mouse-buttons`
+checked out (committed; untracked .claude/, docs/IOS-AUDIO-SESSION-GUIDE.md pre-existing).
+vendor/SDL carries patch 0004 applied in place. `main` = `origin/main` = v1.2.3.
