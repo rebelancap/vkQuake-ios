@@ -1549,6 +1549,28 @@ int VKQ_iOS_MouseButtonsHeld (void)
 	return -1;
 }
 
+// Issue #6 (overlay 0040): the name of the GCMouse behind an SDL mouse id (SDL's
+// id is the object pointer truncated to 32 bits). One physical mouse can be two
+// GCMouse objects; the engine groups them by this name. Main thread.
+int VKQ_iOS_MouseName (unsigned id, char *name, int name_size)
+{
+#ifndef VKQ_VISIONOS
+	if (@available(iOS 14.0, *))
+	{
+		for (GCMouse *m in GCMouse.mice)
+		{
+			if ((unsigned)(uintptr_t)m != id)
+				continue;
+			strlcpy (name, (m.vendorName ?: @"").UTF8String, (size_t)name_size);
+			return 1;
+		}
+	}
+#endif
+	if (name_size > 0)
+		name[0] = 0;
+	return 0;
+}
+
 int VKQ_iOS_DrawableSize (int *w, int *h) // engine thread (= main thread, display link)
 {
 #ifndef VKQ_VISIONOS
