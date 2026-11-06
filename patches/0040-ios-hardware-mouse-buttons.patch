@@ -22,7 +22,7 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -898,8 +904,301 @@
+@@ -898,8 +904,305 @@
  Emit key events for game controller buttons, including emulated buttons for analog sticks/triggers
  ================
  */
@@ -46,13 +46,14 @@
 +// the object was removed, 5 s later) nor the polled guard (1.2.2/1.2.3) can see
 +// it. A press on one object can also be released on the other.
 +//
-+// So devices are grouped by NAME, and within a group the LATEST EDGE WINS per
-+// button, whichever object delivered it: the steady object's release ends a
-+// press the flaky one started. Differently named devices (the keyboard's
-+// trackpad next to the mouse) are separate groups, and a key is down while any
-+// group holds it. A removed object releases the buttons whose last press was
-+// its own. Nothing here can swallow a press: a down edge reaches Key_Event
-+// unless the engine already holds that key.
++// So ALL hardware mouse objects form one group (1.2.3.2 grouped by name, but
++// the object carrying the left clicks can be nameless), and the LATEST EDGE
++// WINS per button, whichever object delivered it: each object only sees part of
++// the one physical button stream, so a release on any of them ends the press.
++// A removed object releases the buttons whose last press was its own. A down
++// edge reaches Key_Event unless the engine already holds that key. (Known
++// limit: an object left stale-pressed fires no event for the next press it
++// receives, so that one click cannot be seen at all.)
 +//
 +// The polled check stays as the last line of defence, with one change: a device
 +// counts as pressing only if its group agrees, so a stale object cannot veto it.
@@ -149,13 +150,16 @@
 +	}
 +	else if (!VKQ_iOS_MouseName ((unsigned)id, name, sizeof (name)) || !name[0])
 +		q_snprintf (name, sizeof (name), "?%04x", (unsigned)id & 0xffff); // unknown: a group of its own
-+	for (g = 0; g < hwgroup_count; g++)
-+		if (!strcmp (hwgroup[g].name, name))
-+			break;
-+	if (g == hwgroup_count)
++	// ONE group for every hardware mouse object. iPadOS splits a single physical
++	// mouse's button edges across several GCMouse objects — and not all of them
++	// carry its name (issue #6: a Razer's left clicks arrived on a nameless third
++	// object) — so the newest edge from ANY object is the button's state. The
++	// name is kept for the diagnostic only.
++	g = 0;
++	if (hwgroup_count == 0)
 +	{
 +		memset (&hwgroup[g], 0, sizeof (hwgroup[g])); // at most one group per device row
-+		q_strlcpy (hwgroup[g].name, name, sizeof (hwgroup[g].name));
++		q_strlcpy (hwgroup[g].name, "all mice", sizeof (hwgroup[g].name));
 +		hwgroup_count++;
 +	}
 +	hwgroup[g].devices++;

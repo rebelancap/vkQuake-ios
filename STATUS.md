@@ -5,10 +5,32 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.2 (53)** from branch `issue6-mouse-buttons` (16d95fa, NOT merged to main, no GitHub release); next dev build is 1.2.3.3. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.3 (54)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.4. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-06) — #6: reporter's 1.2.3.1 history → 1.2.3.2 test build
+## Last round (2026-11-06, later) — #6: reporter's 1.2.3.2 dump → 1.2.3.3 test build
+- Reporter (2.4 GHz dongle, no Bluetooth, not touching the trackpad; right button bound to
+  forward and mostly held) pasted a 1.2.3.2 dump after another stuck fire. FACTS: 4 GCMouse
+  objects — two "Razer DeathAdder V3 Pro" (6b50 active, 7180 silent), one with NO vendorName
+  (afa0), and "Magic Keyboard". Nearly all LEFT clicks arrive on the nameless afa0; 6b50
+  carries the right button and only some left edges (mostly at the instant b3 changes).
+  Stuck = `D b1 afa0`, then `D b1 6b50` + `U b1 6b50`, afa0 silent until a `U` 4.8 s later.
+  Name grouping put afa0 in its own group, so the union held the key. Both dumps read as ONE
+  physical button stream whose edges are split across objects; merged newest-edge-wins gives
+  a plausible click train in each. The trackpad theory is dead.
+- Fix (patch 0040): ONE group for every hardware mouse object ("all mice"), newest edge wins.
+- Verified: overlay re-synced (the first run hit a STALE overlay — build-sim.sh does not run
+  sync-overlay.sh; run it after editing a patch), syntax checks OK, sim-verify-hwmouse.sh
+  PASS (16 assertions, incl. the afa0/6b50 sequence), screenshot
+  artifacts/sim/2026-11-06-ios-hwmouse-held.png. Sim shut down.
+- Published OTA_PUBLIC_GATE=1; served IPA == export, 1.2.3.3/54, no Remote Console.
+  Copy: build/ota/vkQuake-1.2.3.3-iOS.ipa; reply draft: build/reply-6-1.2.3.3.md (`<link>`).
+- Known limit: an object left stale-pressed (afa0 after the handoff) fires NO event for the
+  next press routed to it, so that one click is invisible to us (one swallowed click instead
+  of 5 s of stuck fire). If the reporter still sees eaten clicks, the next step is a button
+  source other than GCMouse pressedChangedHandler (needs a device to explore).
+
+## Earlier round (2026-11-06) — #6: reporter's 1.2.3.1 history → 1.2.3.2 test build
 - Reporter pasted `vkq_mouse` right after a stuck fire on 1.2.3.1. FACTS: the Razer
   DeathAdder V3 Pro is TWO GCMouse objects with the same name (3600 steady, both buttons,
   perfectly paired edges; a second one reporting ONLY b1, edges uncorrelated with 3600,

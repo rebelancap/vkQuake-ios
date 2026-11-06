@@ -101,22 +101,23 @@ echo "== hold fire from device 4660, duplicate press from 22136"
 send 'vkq_fakehwmouse 4660 1 1' 0.3
 send 'vkq_fakehwmouse 22136 1 1' 1.2
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-held.png" >/dev/null
-send 'vkq_fakehwmouse 4660 1 0' 0.6    # other device still holds -> key stays down
-send 'vkq_fakehwmouse 22136 remove' 0.6 # device vanishes with the button down -> released
+# Every hardware mouse object is ONE button stream: the newest edge wins.
+send 'vkq_fakehwmouse 4660 1 0' 0.6     # release on the other object -> key UP
+send 'vkq_fakehwmouse 22136 1 0' 0.3    # the first object's late release: ignored
+send 'vkq_fakehwmouse 22136 1 1' 0.3    # press...
+send 'vkq_fakehwmouse 22136 remove' 0.6 # ...and the object vanishes holding it -> released
 send 'vkq_fakehwmouse 4660 1 1' 0.3     # the next click must NOT be swallowed
 send 'vkq_fakehwmouse 4660 1 0' 0.3
 send 'vkq_fakehwmouse 4660 3 0' 0.3     # stray release: ignored
-# --- one mouse seen as TWO objects with the same name (the reporter's Razer):
-# the flaky object presses and never releases; the steady object's release ends it.
+# --- the reporter's 1.2.3.2 dump: left clicks on a NAMELESS object (afa0), the
+# named Razer object (6b50) carries the right button and only some left edges.
 send 'vkq_fakehwmouse name Razer' 0.2
-send 'vkq_fakehwmouse 13824 1 1' 0.3    # 0x3600 steady: press
-send 'vkq_fakehwmouse name Razer' 0.2
-send 'vkq_fakehwmouse 48752 1 1' 0.3    # 0xbe70 flaky: press (no second click)
-send 'vkq_fakehwmouse 13824 1 0' 0.3    # steady release -> key UP although be70 never released
-send 'vkq_fakehwmouse 48752 1 1' 0.3    # flaky presses again...
-send 'vkq_fakehwmouse 48752 remove' 0.3 # ...and vanishes holding it -> released
-send 'vkq_fakehwmouse 13824 3 1' 0.3    # right button still works on the steady object
-send 'vkq_fakehwmouse 13824 3 0' 0.3
+send 'vkq_fakehwmouse 27472 3 1' 0.3    # 0x6b50: right button held (forward)
+send 'vkq_fakehwmouse 44960 1 1' 0.3    # 0xafa0: left press
+send 'vkq_fakehwmouse 27472 1 1' 0.3    # 6b50 catches up: no second click
+send 'vkq_fakehwmouse 27472 1 0' 0.3    # release arrives on 6b50 only -> key UP
+send 'vkq_fakehwmouse 27472 3 0' 0.3    # right released, left stays up
+send 'vkq_fakehwmouse 44960 1 0' 0.3    # afa0's release seconds later: ignored
 send 'vkq_mouse' 1.5
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-after.png" >/dev/null
 LOG="$DOCS/console.log"; [ -f "$LOG" ] || LOG="$DOCS/boot.log"
@@ -124,21 +125,21 @@ echo "== engine button history"
 grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGX] b)' "$LOG" | tail -22
 want=(
 'D b1 dev=1234 g0 key 0>1 tbl=01'
-'D b1 dev=5678 g1 key 1>1 tbl=01'
-'U b1 dev=1234 g0 key 1>1 tbl=01'
-'R b0 dev=5678 g1'
-'U b1 dev=5678 g1 key 1>0 tbl=00'
+'D b1 dev=5678 g0 key 1>1 tbl=01'
+'U b1 dev=1234 g0 key 1>0 tbl=00'
+'U b1 dev=5678 g0 key 0>0 tbl=00'
+'D b1 dev=5678 g0 key 0>1 tbl=01'
+'R b0 dev=5678 g0'
+'U b1 dev=5678 g0 key 1>0 tbl=00'
 'D b1 dev=1234 g0 key 0>1 tbl=01'
 'U b1 dev=1234 g0 key 1>0 tbl=00'
 'U b3 dev=1234 g0 key 0>0 tbl=00'
-'D b1 dev=3600 g1 key 0>1 tbl=01'
-'D b1 dev=be70 g1 key 1>1 tbl=01'
-'U b1 dev=3600 g1 key 1>0 tbl=00'
-'D b1 dev=be70 g1 key 0>1 tbl=01'
-'R b0 dev=be70 g1'
-'U b1 dev=be70 g1 key 1>0 tbl=00'
-'D b3 dev=3600 g1 key 0>1 tbl=04'
-'U b3 dev=3600 g1 key 1>0 tbl=00'
+'D b3 dev=6b50 g0 key 0>1 tbl=04'
+'D b1 dev=afa0 g0 key 0>1 tbl=05'
+'D b1 dev=6b50 g0 key 1>1 tbl=05'
+'U b1 dev=6b50 g0 key 1>0 tbl=04'
+'U b3 dev=6b50 g0 key 1>0 tbl=00'
+'U b1 dev=afa0 g0 key 0>0 tbl=00'
 )
 hist=$(grep -a -E '^ +-?[0-9.]+s [DURGX] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
 i=0; fail=0
