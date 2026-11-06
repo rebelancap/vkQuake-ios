@@ -103,7 +103,7 @@ send 'vkq_fakehwmouse 22136 1 1' 1.2
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-held.png" >/dev/null
 # Every hardware mouse object is ONE button stream: the newest edge wins.
 send 'vkq_fakehwmouse 4660 1 0' 0.6     # release on the other object -> key UP
-send 'vkq_fakehwmouse 22136 1 0' 0.3    # the first object's late release: ignored
+send 'vkq_fakehwmouse 22136 1 0' 0.5    # the other object's lone late release: played as one recovered click
 send 'vkq_fakehwmouse 22136 1 1' 0.3    # press...
 send 'vkq_fakehwmouse 22136 remove' 0.6 # ...and the object vanishes holding it -> released
 send 'vkq_fakehwmouse 4660 1 1' 0.3     # the next click must NOT be swallowed
@@ -117,17 +117,25 @@ send 'vkq_fakehwmouse 44960 1 1' 0.3    # 0xafa0: left press
 send 'vkq_fakehwmouse 27472 1 1' 0.3    # 6b50 catches up: no second click
 send 'vkq_fakehwmouse 27472 1 0' 0.3    # release arrives on 6b50 only -> key UP
 send 'vkq_fakehwmouse 27472 3 0' 0.3    # right released, left stays up
-send 'vkq_fakehwmouse 44960 1 0' 0.3    # afa0's release seconds later: ignored
+send 'vkq_fakehwmouse 44960 1 0' 0.5    # afa0's lone release: the click it swallowed -> one recovered click (T/t)
+# --- catching up is NOT a click: 6b50 goes stale on b1, then reports b1+b3 up together
+send 'vkq_fakehwmouse 27472 3 1' 0.3
+send 'vkq_fakehwmouse 27472 1 1' 0.3
+send 'vkq_fakehwmouse 44960 1 0' 0.3    # release arrives on afa0 -> key UP, 6b50 stale
+send 'vkq_fakehwmouse 27472 1 0; vkq_fakehwmouse 27472 3 0' 0.5 # same instant: no recovered click
+send 'vkq_fakehwmouse 27472 2 0' 0.3    # terminator (stray)
 send 'vkq_mouse' 1.5
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-after.png" >/dev/null
 LOG="$DOCS/console.log"; [ -f "$LOG" ] || LOG="$DOCS/boot.log"
 echo "== engine button history"
-grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGX] b)' "$LOG" | tail -22
+grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGXTtC] b)' "$LOG" | tail -30
 want=(
 'D b1 dev=1234 g0 key 0>1 tbl=01'
 'D b1 dev=5678 g0 key 1>1 tbl=01'
 'U b1 dev=1234 g0 key 1>0 tbl=00'
 'U b1 dev=5678 g0 key 0>0 tbl=00'
+'T b1 dev=5678 g0 key 0>1 tbl=00'
+'t b1 dev=5678 g0 key 1>0 tbl=00'
 'D b1 dev=5678 g0 key 0>1 tbl=01'
 'R b0 dev=5678 g0'
 'U b1 dev=5678 g0 key 1>0 tbl=00'
@@ -140,8 +148,16 @@ want=(
 'U b1 dev=6b50 g0 key 1>0 tbl=04'
 'U b3 dev=6b50 g0 key 1>0 tbl=00'
 'U b1 dev=afa0 g0 key 0>0 tbl=00'
+'T b1 dev=afa0 g0 key 0>1 tbl=00'
+'t b1 dev=afa0 g0 key 1>0 tbl=00'
+'D b3 dev=6b50 g0 key 0>1 tbl=04'
+'D b1 dev=6b50 g0 key 0>1 tbl=05'
+'U b1 dev=afa0 g0 key 1>0 tbl=04'
+'U b1 dev=6b50 g0 key 0>0 tbl=04'
+'U b3 dev=6b50 g0 key 1>0 tbl=00'
+'U b2 dev=6b50 g0 key 0>0 tbl=00'
 )
-hist=$(grep -a -E '^ +-?[0-9.]+s [DURGX] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
+hist=$(grep -a -E '^ +-?[0-9.]+s [DURGXTtC] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
 i=0; fail=0
 while IFS= read -r line; do
 	case "$line" in "${want[$i]}"*) ;; *) echo "MISMATCH line $((i+1)): got '$line' want '${want[$i]}'"; fail=1 ;; esac

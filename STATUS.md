@@ -5,10 +5,32 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.3 (54)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.4. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.4 (55)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.5. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-06, later) — #6: reporter's 1.2.3.2 dump → 1.2.3.3 test build
+## Last round (2026-11-06, evening) — #6: reporter's 1.2.3.3 dump → 1.2.3.4 test build
+- Reporter on 1.2.3.3: "unregistered clicks still happening" (no stuck fire mentioned, none in
+  the dump). FACTS: `D b1 dda0`, `U b1 f300`, then 3 s later a LONE `U b1 dda0 key 0>0` = the
+  swallowed click predicted last round (stale-pressed object sends only the release). Also:
+  the nameless left-click object is removed exactly 5.0 s after its last event in all four
+  observed cases (be70, 9290, dda0, f120) and re-created by a later click; "Magic Keyboard"
+  polled L=1 for the whole 30 s although untouched.
+- Fix (patch 0040): per-object own-state; a lone release from an object that still believed
+  the button down, while nobody holds it, is played as a 50 ms click (log `T`/`t`) after a
+  20 ms wait; cancelled if the same object changes another button within 30 ms (catch-up) or
+  a real press arrives. History 64 lines; `C bN` logs GCMouse.mice count changes
+  (shell `VKQ_iOS_MouseCount`).
+- Verified: sync-overlay, syntax checks OK, sim-verify-hwmouse.sh PASS (24 assertions incl.
+  recovered click and the catch-up negative), screenshots artifacts/sim/2026-11-06-ios-hwmouse-*.
+  Sim shut down. Published OTA_PUBLIC_GATE=1; served IPA == export, 1.2.3.4/55, no Remote Console.
+  Copy: build/ota/vkQuake-1.2.3.4-iOS.ipa; reply draft: build/reply-6-1.2.3.4.md (`<link>`).
+- Known limits: the recovered click fires at RELEASE (late by the click length; a held fire
+  becomes one shot). A phantom shot is possible if an object catches up alone. UNKNOWN whether
+  the click that re-creates the nameless object after its 5 s timeout is lost (`C` lines will
+  show). Four blind rounds: if 1.2.3.4 is not enough, stop patching blind — get an iPad +
+  multi-interface mouse in hand, or try a non-GCMouse button source.
+
+## Earlier round (2026-11-06, later) — #6: reporter's 1.2.3.2 dump → 1.2.3.3 test build
 - Reporter (2.4 GHz dongle, no Bluetooth, not touching the trackpad; right button bound to
   forward and mostly held) pasted a 1.2.3.2 dump after another stuck fire. FACTS: 4 GCMouse
   objects — two "Razer DeathAdder V3 Pro" (6b50 active, 7180 silent), one with NO vendorName

@@ -1549,6 +1549,17 @@ int VKQ_iOS_MouseButtonsHeld (void)
 	return -1;
 }
 
+// How many GCMouse objects exist right now (iPadOS creates and drops them on
+// its own); the engine logs each change in the `vkq_mouse` history.
+int VKQ_iOS_MouseCount (void)
+{
+#ifndef VKQ_VISIONOS
+	if (@available(iOS 14.0, *))
+		return (int)GCMouse.mice.count;
+#endif
+	return 0;
+}
+
 // Issue #6 (overlay 0040): the name of the GCMouse behind an SDL mouse id (SDL's
 // id is the object pointer truncated to 32 bits). One physical mouse can be two
 // GCMouse objects; the engine groups them by this name. Main thread.
