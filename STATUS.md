@@ -5,10 +5,32 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.1 (52)** from branch `issue6-mouse-buttons` (530566c, NOT merged to main, no GitHub release); next dev build is 1.2.3.2. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.2 (53)** from branch `issue6-mouse-buttons` (16d95fa, NOT merged to main, no GitHub release); next dev build is 1.2.3.3. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-05) — #6 reopened by reporter: 1.2.3.1 test build (branch `issue6-mouse-buttons`)
+## Last round (2026-11-06) — #6: reporter's 1.2.3.1 history → 1.2.3.2 test build
+- Reporter pasted `vkq_mouse` right after a stuck fire on 1.2.3.1. FACTS: the Razer
+  DeathAdder V3 Pro is TWO GCMouse objects with the same name (3600 steady, both buttons,
+  perfectly paired edges; a second one reporting ONLY b1, edges uncorrelated with 3600,
+  re-created be70 → 9290 → 3060 in 10 s). Stuck = `D b1 be70`, then `U b1 3600`, be70 never
+  releases and POLLS pressed (poll=01) until `R be70` 5 s later. So per-device OR (1.2.3.1)
+  and the polled guard both hold the key. The SDL-race theory was not what bit them.
+- UNKNOWN: whether be70/9290 were Razer objects or the Magic Keyboard trackpad (names of
+  removed devices were not logged). One click at -7.2 s arrived ONLY on 9290.
+- Fix (16d95fa, patch 0040): devices grouped by GCMouse.vendorName (shell
+  `VKQ_iOS_MouseName`); within a group latest edge wins per button, per-button press owner,
+  removal releases owned presses; guard counts polled only if the table agrees. History
+  lines carry `gN`, groups listed with names. `vkq_fakehwmouse name <text>` stages groups.
+- Verified: syntax checks OK; scripts/sim-verify-hwmouse.sh PASS (16 assertions incl. the
+  reporter's exact sequence), artifacts/sim/2026-11-06-ios-hwmouse-held.png. Sim shut down.
+- Published OTA_PUBLIC_GATE=1; served IPA == export, 1.2.3.2/53, no Remote Console.
+  Copy: build/ota/vkQuake-1.2.3.2-iOS.ipa; reply draft: build/reply-6-1.2.3.2.md (`<link>`).
+- Known limit: if the second stream is the TRACKPAD (different name → own group), 1.2.3.2
+  does not help; next step would be "ignore trackpad buttons in game while a mouse is
+  connected". If it is a Razer duplicate, its phantom presses can still fire a shot until
+  the next release — then consider trusting only the object that reports all buttons.
+
+## Previous round (2026-11-05) — #6 reopened by reporter: 1.2.3.1 test build (branch `issue6-mouse-buttons`)
 - Reporter on 1.2.3: stuck fire "same regularity", NEW: some clicks ignored, fire feels laggy.
 - Diagnosis (by reading, not reproduced — sim has no GCMouse): SDL's GCMouse button handlers
   run on a private dispatch queue per mouse and call SDL_SendMouseButton, which filters edges
@@ -222,12 +244,11 @@ DECISIONS.md is gitignored (local-only).
 - Austin: paste build/reply-7-1.2.2.md on #7, build/reply-6-1.2.2.md on #6 and close it,
   build/reply-8-1.2.2.md on #8 and close it (gh posting was denied to the session).
   Default if not done: issues stay open with the release live.
-- #6 test build 1.2.3.1: Austin uploads build/ota/vkQuake-1.2.3.1-iOS.ipa, posts
-  build/reply-6-1.2.3.1.md on #6 (fill `<link>`) and reopens it. Default if not done:
-  build stays on the hub only, issue unanswered.
-- #6: merge `issue6-mouse-buttons` to main / release as 1.2.4 only after the reporter
-  confirms (Austin's call). Default: branch stays unmerged. If it recurs on 1.2.3.1,
-  read the `vkq_mouse` button history (D/U/R/G lines, dev=, key before>after, poll=).
+- #6 test build 1.2.3.2: Austin uploads build/ota/vkQuake-1.2.3.2-iOS.ipa and posts
+  build/reply-6-1.2.3.2.md on #6 (fill `<link>`). Default if not done: hub only.
+- #6: merge `issue6-mouse-buttons` / release 1.2.4 only after the reporter confirms
+  (Austin's call). Default: branch stays unmerged. Next dump: read the `gN "name"` lines
+  first — they say whether the flaky stream is a Razer duplicate or the trackpad.
 - Pointer lock on an external display: iPadOS declines; only the split-scene idea (input
   window on the iPad panel) remains. Default: not pursued unless the reporter pushes.
 - #8 is confirmed fixed by the reporter on 1.2.1.3; close it at the 1.2.2 release.
