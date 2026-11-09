@@ -9,6 +9,11 @@ chain verified). `main` = `origin/main` = release. **OTA hub now serves test bui
 DECISIONS.md is gitignored (local-only).
 
 ## Last round (2026-11-09) — #6: reporter's 1.2.3.4 dumps → 1.2.3.5 test build
+- 2026-11-09 19:53 reporter on 1.2.3.5: NO firing loops, NO missed clicks. New: occasionally one
+  extra shot after the cooldown following a rapid double click, no dump yet. Candidates: the
+  recovered click (`T`, fires at release — consider removing it now that the UIKit route catches
+  lost presses) or a late/lost release on one route. Decide from the next dump; ack drafted at
+  build/reply-6-ack-1.2.3.5.md.
 - Reporter on 1.2.3.4: (A) fire sometimes does not activate, (B) repeat firing in intense
   action. FACTS from the dumps: `C b4` precedes the nameless object's first `D` by 17 ms (the
   click that creates it IS caught — the 5 s gap theory is dead). In (B) `D b1 1cb0` at -64 s
