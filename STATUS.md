@@ -5,10 +5,35 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.4 (55)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.5. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.5 (56)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.6. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-06, evening) — #6: reporter's 1.2.3.3 dump → 1.2.3.4 test build
+## Last round (2026-11-09) — #6: reporter's 1.2.3.4 dumps → 1.2.3.5 test build
+- Reporter on 1.2.3.4: (A) fire sometimes does not activate, (B) repeat firing in intense
+  action. FACTS from the dumps: `C b4` precedes the nameless object's first `D` by 17 ms (the
+  click that creates it IS caught — the 5 s gap theory is dead). In (B) `D b1 1cb0` at -64 s
+  was never released by ANY object → stuck 34 s until `R 1cb0`; then two more nameless objects
+  (27c0, 0c00) were created and removed WITHOUT ever sending a button event = clicks lost
+  entirely in the GCMouse layer. The guard `G` cut a recovered tap after 25 ms (IN_Commands
+  runs more than once per rendered frame).
+- Fix: shell `VKQPointerButtonRecognizer` (window-level UIGestureRecognizer, indirect-pointer
+  touches only, never recognizes) → `VKQ_PointerButtonEdge` (patch 0040) pushes D/U under
+  pseudo id 0x50545200 ("UIKit pointer", dev=5200) into the same stream. SDL's own indirect
+  path is gated on !SDL_HasMouse and the overlay filtered these touches, so every click iPadOS
+  routed via UIKit (pointer not locked) was dropped. Also: `lk=` (VKQ_iOS_PointerLocked) per
+  history line; guard skips buttons with a tap in flight; `vkq_fakehwmouse ptr <b> <0|1>`.
+- Verified: syntax checks OK, sim-verify-hwmouse.sh PASS (30 assertions), recognizer install
+  line seen in the sim's system log, screenshots artifacts/sim/2026-11-09-ios-hwmouse-*.
+  Sim shut down. Published OTA_PUBLIC_GATE=1; served IPA == export, 1.2.3.5/56, no Remote
+  Console. Copy: build/ota/vkQuake-1.2.3.5-iOS.ipa; reply: build/reply-6-1.2.3.5.md (`<link>`).
+- Theory under test: the nameless 5-s-lifetime GCMouse is iPadOS's pointer pipeline, i.e. the
+  pointer is NOT locked (or flickers) while playing; the `lk=` column and the reporter's answer
+  ("is the round pointer visible in game?") decide it. If lk=1 throughout and clicks still
+  vanish, the loss is inside GameController and nothing app-side can see it.
+- Cost of the UIKit source: only ever active when the pointer is unlocked; a click seen by both
+  sources is de-duplicated by the merge.
+
+## Earlier round (2026-11-06, evening) — #6: reporter's 1.2.3.3 dump → 1.2.3.4 test build
 - Reporter on 1.2.3.3: "unregistered clicks still happening" (no stuck fire mentioned, none in
   the dump). FACTS: `D b1 dda0`, `U b1 f300`, then 3 s later a LONE `U b1 dda0 key 0>0` = the
   swallowed click predicted last round (stale-pressed object sends only the release). Also:

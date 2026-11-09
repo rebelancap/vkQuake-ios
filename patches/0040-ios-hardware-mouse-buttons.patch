@@ -22,7 +22,7 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -898,8 +904,389 @@
+@@ -898,8 +904,428 @@
  Emit key events for game controller buttons, including emulated buttons for analog sticks/triggers
  ================
  */
@@ -65,6 +65,13 @@
 +extern int		VKQ_iOS_MouseButtonsHeld (void);							   // bit i = SDL button i+1 pressed; -1 = no hardware mouse
 +extern int		VKQ_iOS_MouseName (unsigned id, char *name, int name_size); // 1 = found among GCMouse.mice
 +extern int		VKQ_iOS_MouseCount (void);									   // GCMouse.mice.count
++extern int		VKQ_iOS_PointerLocked (void);								   // 1 locked, 0 not, -1 unavailable
++// Button edges from UIKit's pointer (UITouchTypeIndirectPointer, shell
++// recognizer) join the same stream under this pseudo device: iPadOS delivers a
++// click through UIKit whenever the pointer is not locked, and those clicks were
++// dropped (SDL ignores them once a GCMouse exists; the overlay filters them).
++#define VKQ_POINTER_MOUSEID ((SDL_MouseID)0x50545200)
++void VKQ_PointerButtonEdge (int button, int down);
 +typedef struct
 +{
 +	char		name[32];
@@ -107,6 +114,7 @@
 +	char	 engine_before, engine_after;
 +	char	 group;
 +	int		 table, polled;
++	char	 locked;
 +} hwmouse_log[VKQ_HWMOUSE_LOG];
 +static unsigned hwmouse_log_n;
 +
@@ -129,6 +137,7 @@
 +	hwmouse_log[k].engine_after = (button >= 1 && button <= VKQ_HWMOUSE_BUTTONS && keydown[buttonremap[button - 1]]) ? 1 : 0;
 +	hwmouse_log[k].table = IN_HwMouseUnion ();
 +	hwmouse_log[k].polled = VKQ_iOS_MouseButtonsHeld ();
++	hwmouse_log[k].locked = (char)VKQ_iOS_PointerLocked ();
 +}
 +void IN_HwMouseLogPrint (void)
 +{
@@ -143,8 +152,8 @@
 +	{
 +		int k = (hwmouse_log_n - n + i) % VKQ_HWMOUSE_LOG;
 +		Con_Printf (
-+			"  %8.3fs %c b%d dev=%04x g%d key %d>%d tbl=%02x poll=%02x\n", hwmouse_log[k].t - now, hwmouse_log[k].what, hwmouse_log[k].button, hwmouse_log[k].dev,
-+			hwmouse_log[k].group, hwmouse_log[k].engine_before, hwmouse_log[k].engine_after, hwmouse_log[k].table, hwmouse_log[k].polled & 0xff);
++			"  %8.3fs %c b%d dev=%04x g%d key %d>%d tbl=%02x poll=%02x lk=%d\n", hwmouse_log[k].t - now, hwmouse_log[k].what, hwmouse_log[k].button, hwmouse_log[k].dev,
++			hwmouse_log[k].group, hwmouse_log[k].engine_before, hwmouse_log[k].engine_after, hwmouse_log[k].table, hwmouse_log[k].polled & 0xff, hwmouse_log[k].locked);
 +	}
 +}
 +
@@ -163,6 +172,8 @@
 +		q_strlcpy (name, hwmouse_fakename, sizeof (name));
 +		hwmouse_fakename[0] = 0;
 +	}
++	else if (id == VKQ_POINTER_MOUSEID)
++		q_strlcpy (name, "UIKit pointer", sizeof (name));
 +	else if (!VKQ_iOS_MouseName ((unsigned)id, name, sizeof (name)) || !name[0])
 +		q_snprintf (name, sizeof (name), "?%04x", (unsigned)id & 0xffff); // unknown: a group of its own
 +	// ONE group for every hardware mouse object. iPadOS splits a single physical
@@ -306,12 +317,17 @@
 +	SDL_Event	ev;
 +	if (Cmd_Argc () < 3 || !win)
 +	{
-+		Con_Printf ("vkq_fakehwmouse <dev> <button 1-5> <0|1> | <dev> remove | name <text>\n");
++		Con_Printf ("vkq_fakehwmouse <dev> <button 1-5> <0|1> | <dev> remove | name <text> | ptr <button> <0|1>\n");
 +		return;
 +	}
 +	if (!strcmp (Cmd_Argv (1), "name"))
 +	{
 +		q_strlcpy (hwmouse_fakename, Cmd_Argv (2), sizeof (hwmouse_fakename));
++		return;
++	}
++	if (!strcmp (Cmd_Argv (1), "ptr")) // a UIKit pointer edge, as the shell recognizer sends it
++	{
++		VKQ_PointerButtonEdge (atoi (Cmd_Argv (2)), Cmd_Argc () > 3 && atoi (Cmd_Argv (3)) != 0);
 +		return;
 +	}
 +	SDL_zero (ev);
@@ -332,6 +348,24 @@
 +	SDL_PushEvent (&ev);
 +}
 +
++// Shell entry: a UIKit pointer button edge, queued like a GCMouse edge so the
++// two sources stay in order.
++void VKQ_PointerButtonEdge (int button, int down)
++{
++	SDL_Window *win = SDL3_GET_WINDOW;
++	SDL_Event	ev;
++	if (!win || button < 1 || button > VKQ_HWMOUSE_BUTTONS)
++		return;
++	SDL_zero (ev);
++	ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
++	ev.button.down = down ? true : false;
++	ev.button.windowID = SDL_GetWindowID (win);
++	ev.button.which = VKQ_POINTER_MOUSEID;
++	ev.button.button = (Uint8)button;
++	ev.button.clicks = 1;
++	SDL_PushEvent (&ev);
++}
++
 +static void IN_ReconcileMouseButtons (void)
 +{
 +	int held = VKQ_iOS_MouseButtonsHeld ();
@@ -343,6 +377,11 @@
 +	}
 +	for (i = 0; i < VKQ_HWMOUSE_BUTTONS; i++)
 +	{
++		if (hwtap[i].state == 2) // a recovered click is in flight: it releases itself
++		{
++			hwmouse_mismatch[i] = 0;
++			continue;
++		}
 +		// The polled flag only counts while the table agrees: an object whose
 +		// release was lost keeps polling "pressed" (the reporter's history), and
 +		// once its group has seen a release that must not hold the key down.

@@ -11,6 +11,7 @@
  * both do), so the C bridge into the engine needs no locking.
  */
 #import <UIKit/UIKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #import <GameController/GameController.h>
 #import <CoreMotion/CoreMotion.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1560,6 +1561,88 @@ int VKQ_iOS_MouseCount (void)
 	return 0;
 }
 
+// Pointer lock right now: 1 locked, 0 not (visible pointer), -1 unavailable.
+int VKQ_iOS_PointerLocked (void)
+{
+#ifndef VKQ_VISIONOS
+	if (@available(iOS 14.0, *))
+	{
+		UIPointerLockState *st = vkq_lock_state ();
+		return st ? (st.locked ? 1 : 0) : -1;
+	}
+#endif
+	return -1;
+}
+
+// --- UIKit pointer clicks (issue #6, 1.2.3.5) --------------------------------
+// While the pointer is NOT locked, iPadOS delivers mouse clicks as
+// UITouchTypeIndirectPointer touches (and the GCMouse objects see only some of
+// them). SDL ignores those once a GCMouse exists and the touch overlay filters
+// them out, so such clicks were lost. A window-level recognizer sees every
+// indirect-pointer touch whatever view it lands on, never recognizes, and hands
+// the button edges to the engine, where they join the GCMouse stream.
+extern void VKQ_PointerButtonEdge (int button, int down);
+#ifndef VKQ_VISIONOS
+API_AVAILABLE(ios(13.4))
+@interface VKQPointerButtonRecognizer : UIGestureRecognizer
+@property (nonatomic) NSUInteger buttons;
+@end
+@implementation VKQPointerButtonRecognizer
+static int vkq_sdl_button (int bit) // UIEventButtonMask bit (1-based) -> SDL button
+{
+	switch (bit)
+	{
+	case 1: return 1; // primary -> left
+	case 2: return 3; // secondary -> right
+	case 3: return 2; // tertiary -> middle
+	default: return bit;
+	}
+}
+- (void)applyMask:(NSUInteger)mask
+{
+	NSUInteger prev = self.buttons;
+	if (mask == prev)
+		return;
+	for (int bit = 1; bit <= 5; bit++)
+	{
+		NSUInteger b = (NSUInteger)1 << (bit - 1);
+		if ((mask & b) && !(prev & b))
+			VKQ_PointerButtonEdge (vkq_sdl_button (bit), 1);
+		else if (!(mask & b) && (prev & b))
+			VKQ_PointerButtonEdge (vkq_sdl_button (bit), 0);
+	}
+	self.buttons = mask;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self applyMask:event.buttonMask]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self applyMask:event.buttonMask]; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self applyMask:event.buttonMask]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self applyMask:0]; }
+- (void)reset { [super reset]; }
+@end
+static void vkq_install_pointer_recognizer (void)
+{
+	static BOOL done;
+	if (done)
+		return;
+	if (@available(iOS 13.4, *))
+	{
+		UIWindow *w = vkq_key_window ();
+		if (!w)
+			return;
+		VKQPointerButtonRecognizer *r = [[VKQPointerButtonRecognizer alloc] initWithTarget:nil action:NULL];
+		r.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
+		r.cancelsTouchesInView = NO;
+		r.delaysTouchesBegan = NO;
+		r.delaysTouchesEnded = NO;
+		[w addGestureRecognizer:r];
+		done = YES;
+		NSLog (@"[vkquake] UIKit pointer button recognizer installed");
+	}
+}
+#else
+static void vkq_install_pointer_recognizer (void) {}
+#endif
+
 // Issue #6 (overlay 0040): the name of the GCMouse behind an SDL mouse id (SDL's
 // id is the object pointer truncated to 32 bits). One physical mouse can be two
 // GCMouse objects; the engine groups them by this name. Main thread.
@@ -2105,6 +2188,7 @@ static void vkq_build_ui (void)
 	[NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification
 		object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
 			if (g_link) g_link.paused = NO;
+			vkq_install_pointer_recognizer ();
 #ifndef VKQ_VISIONOS
 			// a pointer-lock request made before the scene was active is re-evaluated now
 			if (@available(iOS 14.0, *))

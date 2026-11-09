@@ -124,11 +124,18 @@ send 'vkq_fakehwmouse 27472 1 1' 0.3
 send 'vkq_fakehwmouse 44960 1 0' 0.3    # release arrives on afa0 -> key UP, 6b50 stale
 send 'vkq_fakehwmouse 27472 1 0; vkq_fakehwmouse 27472 3 0' 0.5 # same instant: no recovered click
 send 'vkq_fakehwmouse 27472 2 0' 0.3    # terminator (stray)
+# --- UIKit pointer clicks (pointer not locked) join the same stream
+send 'vkq_fakehwmouse ptr 1 1' 0.3       # click via UIKit: D on the pseudo device
+send 'vkq_fakehwmouse ptr 1 0' 0.3
+send 'vkq_fakehwmouse ptr 1 1' 0.3       # press via UIKit...
+send 'vkq_fakehwmouse 27472 1 0' 0.3    # ...released by the GCMouse object: key UP
+send 'vkq_fakehwmouse ptr 2 1' 0.3       # secondary -> SDL button 3 (right)
+send 'vkq_fakehwmouse ptr 2 0' 0.3
 send 'vkq_mouse' 1.5
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-after.png" >/dev/null
 LOG="$DOCS/console.log"; [ -f "$LOG" ] || LOG="$DOCS/boot.log"
 echo "== engine button history"
-grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGXTtC] b)' "$LOG" | tail -30
+grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGXTtC] b)' "$LOG" | tail -36
 want=(
 'D b1 dev=1234 g0 key 0>1 tbl=01'
 'D b1 dev=5678 g0 key 1>1 tbl=01'
@@ -156,6 +163,12 @@ want=(
 'U b1 dev=6b50 g0 key 0>0 tbl=04'
 'U b3 dev=6b50 g0 key 1>0 tbl=00'
 'U b2 dev=6b50 g0 key 0>0 tbl=00'
+'D b1 dev=5200 g0 key 0>1 tbl=01'
+'U b1 dev=5200 g0 key 1>0 tbl=00'
+'D b1 dev=5200 g0 key 0>1 tbl=01'
+'U b1 dev=6b50 g0 key 1>0 tbl=00'
+'D b2 dev=5200 g0 key 0>1 tbl=02'
+'U b2 dev=5200 g0 key 1>0 tbl=00'
 )
 hist=$(grep -a -E '^ +-?[0-9.]+s [DURGXTtC] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
 i=0; fail=0
