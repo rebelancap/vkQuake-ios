@@ -142,9 +142,12 @@ makes it feel like VR.
 Dimensions, Copper, the mission packs and the re-release episodes all play in VR
 unmodified.
 
-**Can it download maps from servers?** No. vkQuake has no content-download support, so
-joining a server running a custom map you don't have will tell you which file is missing
-and return you to the server list.
+**Can it download maps from servers?** Yes. Join a server running a map you don't have and
+the game offers to fetch it (from the server's own download URL if it has one, otherwise
+from the public Quake map archives), installs it and rejoins. The same works for mod
+content — joining a Team Fortress or CTF server without the mod pulls in what the server
+needs and switches to that mod. You are asked once before anything downloads; the switch
+lives in Settings (`cl_mapdownload`).
 
 **The app stopped launching after about a week?** Apps sideloaded with a free Apple
 account expire after 7 days (paid developer accounts last a year). SideStore/iloader
