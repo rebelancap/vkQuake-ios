@@ -22,7 +22,7 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -898,8 +904,428 @@
+@@ -898,8 +904,366 @@
  Emit key events for game controller buttons, including emulated buttons for analog sticks/triggers
  ================
  */
@@ -53,7 +53,7 @@
 +// A removed object releases the buttons whose last press was its own. A down
 +// edge reaches Key_Event unless the engine already holds that key. (Known
 +// limit: an object left stale-pressed fires no event for the next press it
-+// receives; its lone release is then played back as one short click.)
++// receives; the UIKit pointer route below is what still sees that click.)
 +//
 +// The polled check stays as the last line of defence, with one change: a device
 +// counts as pressing only if its group agrees, so a stale object cannot veto it.
@@ -86,17 +86,6 @@
 +	int			own;						  // what THIS object last reported, bit i = SDL button i+1
 +	double		edge_t[countof (buttonremap)]; // when it last reported each button
 +} hwmouse[VKQ_HWMOUSE_MAX];
-+// A click recovered from its release alone (see IN_HwMouseButtonEvent): 1 = waiting
-+// a moment for evidence against it, 2 = key pressed, release it next frame.
-+#define VKQ_HWMOUSE_TAP_DELAY  0.02
-+#define VKQ_HWMOUSE_TAP_WINDOW 0.03
-+#define VKQ_HWMOUSE_TAP_HOLD   0.05 // long enough to span a frame at any refresh rate
-+static struct
-+{
-+	int			state;
-+	double		t;
-+	SDL_MouseID dev;
-+} hwtap[countof (buttonremap)];
 +static int hwmouse_gccount = -1;
 +static hwgroup_t hwgroup[VKQ_HWMOUSE_MAX];
 +static int		 hwmouse_count, hwgroup_count;
@@ -109,7 +98,7 @@
 +{
 +	double	 t;
 +	unsigned dev;
-+	char	 what; // 'D' down, 'U' up, 'R' device removed, 'G' guard release, 'X' table full, 'T'/'t' recovered click down/up, 'C' GCMouse count changed (b = count)
++	char	 what; // 'D' down, 'U' up, 'R' device removed, 'G' guard release, 'X' table full, 'C' GCMouse count changed (b = count)
 +	char	 button;
 +	char	 engine_before, engine_after;
 +	char	 group;
@@ -199,8 +188,7 @@
 +// (GCMouse) device's — the caller then takes the stock path.
 +qboolean IN_HwMouseButtonEvent (SDL_MouseID id, int button, qboolean down)
 +{
-+	int		   slot, bit, key, b;
-+	double	   now;
++	int		   slot, bit, key;
 +	qboolean   before;
 +	hwgroup_t *g;
 +	if (id == 0 || id == SDL_TOUCH_MOUSEID || id == SDL_PEN_MOUSEID) // global pointer / synthetic / vkq_fakemouseclick
@@ -218,45 +206,28 @@
 +		return true;
 +	}
 +	g = &hwgroup[hwmouse[slot].group];
-+	now = Sys_DoubleTime ();
-+	// Another button changing on the same object at the same moment means the
-+	// object was only catching up with a full report: not a click of its own.
-+	for (b = 0; b < VKQ_HWMOUSE_BUTTONS; b++)
-+		if (b != button - 1 && hwtap[b].state == 1 && hwtap[b].dev == id && now - hwtap[b].t < VKQ_HWMOUSE_TAP_WINDOW)
-+			hwtap[b].state = 0;
 +	if (down)
 +	{
 +		g->mask |= bit;
 +		g->owner[button - 1] = id;
 +		hwmouse[slot].own |= bit;
-+		if (hwtap[button - 1].state == 1)
-+			hwtap[button - 1].state = 0; // a real press supersedes a pending recovered click
 +		if (!keydown[key]) // a second object reporting the same press is not a second click
 +			Key_Event (key, true);
 +	}
 +	else
 +	{
-+		// The swallowed click (issue #6, 1.2.3.3 dump): this object still believed
-+		// the button was down — its release went to another object — so it sent
-+		// nothing for the next press and only this release. Nobody holds the
-+		// button, yet the object just saw it go up: there was a click. Play it as
-+		// one short press, unless the object is merely catching up (see above).
-+		qboolean lone = true;
-+		for (b = 0; b < VKQ_HWMOUSE_BUTTONS; b++)
-+			if (b != button - 1 && now - hwmouse[slot].edge_t[b] < VKQ_HWMOUSE_TAP_WINDOW)
-+				lone = false;
-+		if ((hwmouse[slot].own & bit) && !(g->mask & bit) && !keydown[key] && lone && !hwtap[button - 1].state)
-+		{
-+			hwtap[button - 1].state = 1;
-+			hwtap[button - 1].t = now;
-+			hwtap[button - 1].dev = id;
-+		}
++		// 1.2.3.4 played a lone release from an object that still believed the
++		// button down as a short click (a GCMouse object that missed a release
++		// swallows the next press). The reporter's 1.2.3.5 dumps show the UIKit
++		// pointer delivering its release late and alone after a normal click,
++		// which that rule turned into an extra shot — so no release is ever a
++		// click again; the UIKit route is what catches the swallowed presses now.
 +		hwmouse[slot].own &= ~bit;
 +		g->mask &= ~bit; // latest edge wins within the group, whichever object pressed
 +		if (!(IN_HwMouseUnion () & bit))
 +			Key_Event (key, false); // a stray up is ignored by Key_Event
 +	}
-+	hwmouse[slot].edge_t[button - 1] = now;
++	hwmouse[slot].edge_t[button - 1] = Sys_DoubleTime ();
 +	hwmouse_mismatch[button - 1] = 0;
 +	IN_HwMouseLog (down ? 'D' : 'U', id, hwmouse[slot].group, button, before);
 +	return true;
@@ -377,11 +348,6 @@
 +	}
 +	for (i = 0; i < VKQ_HWMOUSE_BUTTONS; i++)
 +	{
-+		if (hwtap[i].state == 2) // a recovered click is in flight: it releases itself
-+		{
-+			hwmouse_mismatch[i] = 0;
-+			continue;
-+		}
 +		// The polled flag only counts while the table agrees: an object whose
 +		// release was lost keeps polling "pressed" (the reporter's history), and
 +		// once its group has seen a release that must not hold the key down.
@@ -401,43 +367,15 @@
 +	}
 +}
 +
-+// Recovered clicks (see IN_HwMouseButtonEvent) and the GCMouse census.
++// The GCMouse census: objects come and go, and the history shows it.
 +static void IN_HwMouseFrame (void)
 +{
-+	int	   b, n = VKQ_iOS_MouseCount ();
-+	double now = Sys_DoubleTime ();
++	int n = VKQ_iOS_MouseCount ();
 +	if (n != hwmouse_gccount)
 +	{
 +		if (hwmouse_gccount >= 0)
-+			IN_HwMouseLog ('C', 0, -1, n > 9 ? 9 : n, false); // objects come and go: shows whether a click fell in a gap
++			IN_HwMouseLog ('C', 0, -1, n > 9 ? 9 : n, false);
 +		hwmouse_gccount = n;
-+	}
-+	for (b = 0; b < VKQ_HWMOUSE_BUTTONS; b++)
-+	{
-+		int key = buttonremap[b];
-+		if (hwtap[b].state == 1 && now - hwtap[b].t >= VKQ_HWMOUSE_TAP_DELAY)
-+		{
-+			if (keydown[key])
-+			{
-+				hwtap[b].state = 0;
-+				continue;
-+			}
-+			Key_Event (key, true);
-+			hwtap[b].state = 2;
-+			hwtap[b].t = now;
-+			hwmouse_mismatch[b] = 0;
-+			IN_HwMouseLog ('T', hwtap[b].dev, 0, b + 1, false);
-+		}
-+		else if (hwtap[b].state == 2 && now - hwtap[b].t >= VKQ_HWMOUSE_TAP_HOLD)
-+		{
-+			hwtap[b].state = 0;
-+			if (!(IN_HwMouseUnion () & (1 << b))) // a real press arrived meanwhile: it owns the key now
-+			{
-+				qboolean before = keydown[key];
-+				Key_Event (key, false);
-+				IN_HwMouseLog ('t', hwtap[b].dev, 0, b + 1, before);
-+			}
-+		}
 +	}
 +}
 +#endif

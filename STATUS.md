@@ -5,10 +5,26 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.5 (56)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.6. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.6 (57)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.7. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-09) — #6: reporter's 1.2.3.4 dumps → 1.2.3.5 test build
+## Last round (2026-11-10) — #6: reporter's 1.2.3.5 dumps → 1.2.3.6 test build
+- Reporter on 1.2.3.5: no firing loops, no missed clicks; occasional extra shot after the
+  cooldown ("queued" rocket/grenade). Two dumps: EVERY `T` (recovered click) comes from
+  dev=5200 (UIKit pointer) delivering a release 0.3–0.7 s late and alone after a normal click
+  (e.g. `D/U fde0` at -25.463/-25.313, `U 5200` at -24.645 → `T b1`). The recovery rule from
+  1.2.3.4 was the extra shot. Also: `lk=1` while playing — the pointer IS locked and UIKit
+  pointer edges still arrive (often at the same instant as the GCMouse edge).
+- Fix (patch 0040): recovered-click logic removed entirely (no `T`/`t`, no tap state, guard
+  unchanged); `C` census stays. Nothing else changed from 1.2.3.5.
+- Verified: syntax checks OK, sim-verify-hwmouse.sh PASS (26 assertions), screenshots
+  artifacts/sim/2026-11-10-ios-hwmouse-*. Sim shut down. Published OTA_PUBLIC_GATE=1; served
+  IPA == export, 1.2.3.6/57, no Remote Console. Copy: build/ota/vkQuake-1.2.3.6-iOS.ipa;
+  reply: build/reply-6-1.2.3.6.md (`<link>`). Austin now posts replies via `gh issue comment`
+  himself or asks me to (allowed since 2026-11-09).
+- If 1.2.3.6 holds: merge `issue6-mouse-buttons` to main and release as 1.2.4 (Austin's call).
+
+## Earlier round (2026-11-09) — #6: reporter's 1.2.3.4 dumps → 1.2.3.5 test build
 - 2026-11-09 19:53 reporter on 1.2.3.5: NO firing loops, NO missed clicks. New: occasionally one
   extra shot after the cooldown following a rapid double click, no dump yet. Candidates: the
   recovered click (`T`, fires at release — consider removing it now that the UIKit route catches
