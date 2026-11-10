@@ -195,18 +195,29 @@ void VKQ_iOS_ApplySettingsToEngine (void)
 			  m, m);
 	VKQ_TouchCommand (buf);
 	VKQ_TouchSetRun (vkq_setting_f ("alwaysRun", 1.0f) > 0.5f ? 1 : 0);
+	// fov and gamma are the engine's own archived cvars: config.cfg, autoexec.cfg
+	// and the console all set them, and this runs AFTER quake.rc (issue #9: an
+	// autoexec.cfg `fov` was undone every launch, so it looked as if the file was
+	// never read). They are pushed only once the player has used the Settings row
+	// — the same rule as cl_mapdownload below; until then the engine's value stands.
 	// field of view (Hor+; 90 = vanilla). Widescreen phones want a bit more.
-	char fovcmd[32];
-	snprintf (fovcmd, sizeof (fovcmd), "fov %.0f\n", vkq_setting_f ("fov", 90.0f));
-	VKQ_TouchCommand (fovcmd);
+	if ([NSUserDefaults.standardUserDefaults objectForKey:KEYPREFIX @"fov"] != nil)
+	{
+		char fovcmd[32];
+		snprintf (fovcmd, sizeof (fovcmd), "fov %.0f\n", vkq_setting_f ("fov", 90.0f));
+		VKQ_TouchCommand (fovcmd);
+	}
 	// Brightness is stored 0..1 (dark..bright) and drives the engine's gamma,
 	// which runs the other way over the same range its own menu uses: 1.0 is
 	// darkest, 0.5 brightest. The engine default (gamma 0.9) is 0.2 here.
-	float b = vkq_setting_f ("brightness", 0.2f);
-	b = fmaxf (0.0f, fminf (1.0f, b));
-	char gammacmd[32];
-	snprintf (gammacmd, sizeof (gammacmd), "gamma %.3f\n", 1.0f - 0.5f * b);
-	VKQ_TouchCommand (gammacmd);
+	if ([NSUserDefaults.standardUserDefaults objectForKey:KEYPREFIX @"brightness"] != nil)
+	{
+		float b = vkq_setting_f ("brightness", 0.2f);
+		b = fmaxf (0.0f, fminf (1.0f, b));
+		char gammacmd[32];
+		snprintf (gammacmd, sizeof (gammacmd), "gamma %.3f\n", 1.0f - 0.5f * b);
+		VKQ_TouchCommand (gammacmd);
+	}
 	VKQ_iOS_SetRefresh ();
 	VKQ_iOS_SetDrawableScale (); // external-display render scale (no-op on the iPad's own panel)
 	VKQ_iOS_AudioApply (); // session category/options + master gain (Audio section)
