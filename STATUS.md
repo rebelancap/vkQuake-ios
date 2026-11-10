@@ -9,6 +9,12 @@ chain verified). `main` = `origin/main` = release. **OTA hub now serves test bui
 DECISIONS.md is gitignored (local-only).
 
 ## Last round (2026-11-10) — #6: reporter's 1.2.3.5 dumps → 1.2.3.6 test build
+- Same day, on the branch for the 1.2.4 train: README FAQ now says maps/mod content download
+  from servers (bdb9d9e). **#9 (autoexec.cfg "not parsed")**: it IS executed by quake.rc; the
+  iOS Settings page pushed `fov`/`gamma` after it every launch. Fixed: pushed only when the
+  NSUserDefaults key exists (the cl_mapdownload rule); verified on the sim (autoexec `fov 103`
+  / `gamma 0.77` survive). Reply draft build/reply-9.md — not posted yet. Not on the hub (ships
+  with the next test build or the release).
 - Reporter on 1.2.3.5: no firing loops, no missed clicks; occasional extra shot after the
   cooldown ("queued" rocket/grenade). Two dumps: EVERY `T` (recovered click) comes from
   dev=5200 (UIKit pointer) delivering a release 0.3–0.7 s late and alone after a normal click
