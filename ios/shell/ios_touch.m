@@ -169,6 +169,7 @@ static NSString *vkq_drawable_desc (void);
 // and the deltas stop at the screen edge — the 1.2.1 report. Nothing here can
 // force the lock; this re-asks when it is missing (the first ask can land before
 // the scene is active) and tells the player once what iPadOS wants.
+static int vkq_pointer_recognizers; // windows carrying the UIKit pointer button recognizer
 static UIPointerLockState *vkq_lock_state (void) API_AVAILABLE(ios(14.0))
 {
 	return vkq_key_window ().windowScene.pointerLockState;
@@ -330,8 +331,8 @@ void VKQ_iOS_MouseDiag (void)
 		if (@available(iOS 14.0, *))
 			prefers = vc.prefersPointerLocked;
 		CGRect sb = ws.screen.bounds, wb = win.bounds;
-		Con_Printf ("vkq_mouse (iOS %s, %s): mice=%lu hwkeyboard=%d pointerlock=%s prefersPointerLocked=%d\n", UIDevice.currentDevice.systemVersion.UTF8String,
-					UIDevice.currentDevice.model.UTF8String, (unsigned long)mice, kb ? 1 : 0, lock.UTF8String, prefers ? 1 : 0);
+		Con_Printf ("vkq_mouse (iOS %s, %s): mice=%lu hwkeyboard=%d pointerlock=%s prefersPointerLocked=%d ptrrec=%d\n", UIDevice.currentDevice.systemVersion.UTF8String,
+					UIDevice.currentDevice.model.UTF8String, (unsigned long)mice, kb ? 1 : 0, lock.UTF8String, prefers ? 1 : 0, vkq_pointer_recognizers);
 		Con_Printf ("  scene: state=%ld orient=%ld mainScreen=%d screen=%dx%d window=%dx%d key=%d rootVC=%s screens=%lu\n", (long)ws.activationState,
 					(long)ws.interfaceOrientation, ws.screen == UIScreen.mainScreen ? 1 : 0, (int)sb.size.width, (int)sb.size.height, (int)wb.size.width,
 					(int)wb.size.height, win.isKeyWindow ? 1 : 0, NSStringFromClass (vc.class).UTF8String,
@@ -1621,22 +1622,30 @@ static int vkq_sdl_button (int bit) // UIEventButtonMask bit (1-based) -> SDL bu
 @end
 static void vkq_install_pointer_recognizer (void)
 {
-	static BOOL done;
-	if (done)
-		return;
+	// Every window of the scene, re-checked on each activation: iPadOS 27.2.1
+	// reordered the windows (the reporter's dump lists UIKit's tracking window
+	// first) and a recognizer on the key window alone saw nothing.
 	if (@available(iOS 13.4, *))
 	{
-		UIWindow *w = vkq_key_window ();
-		if (!w)
-			return;
-		VKQPointerButtonRecognizer *r = [[VKQPointerButtonRecognizer alloc] initWithTarget:nil action:NULL];
-		r.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
-		r.cancelsTouchesInView = NO;
-		r.delaysTouchesBegan = NO;
-		r.delaysTouchesEnded = NO;
-		[w addGestureRecognizer:r];
-		done = YES;
-		NSLog (@"[vkquake] UIKit pointer button recognizer installed");
+		UIWindow *kw = vkq_key_window ();
+		NSArray<UIWindow *> *windows = kw.windowScene ? kw.windowScene.windows : (kw ? @[kw] : @[]);
+		for (UIWindow *w in windows)
+		{
+			BOOL has = NO;
+			for (UIGestureRecognizer *g in w.gestureRecognizers)
+				if ([g isKindOfClass:VKQPointerButtonRecognizer.class])
+					has = YES;
+			if (has)
+				continue;
+			VKQPointerButtonRecognizer *r = [[VKQPointerButtonRecognizer alloc] initWithTarget:nil action:NULL];
+			r.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
+			r.cancelsTouchesInView = NO;
+			r.delaysTouchesBegan = NO;
+			r.delaysTouchesEnded = NO;
+			[w addGestureRecognizer:r];
+			vkq_pointer_recognizers++;
+			NSLog (@"[vkquake] UIKit pointer button recognizer installed on window %@ (%d total)", w, vkq_pointer_recognizers);
+		}
 	}
 }
 #else

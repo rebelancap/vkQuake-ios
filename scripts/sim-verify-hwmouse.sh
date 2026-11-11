@@ -122,7 +122,7 @@ send 'vkq_fakehwmouse 44960 1 0' 0.5    # afa0's lone release: ignored
 send 'vkq_fakehwmouse 27472 3 1' 0.3
 send 'vkq_fakehwmouse 27472 1 1' 0.3
 send 'vkq_fakehwmouse 44960 1 0' 0.3    # release arrives on afa0 -> key UP, 6b50 stale
-send 'vkq_fakehwmouse 27472 1 0; vkq_fakehwmouse 27472 3 0' 0.5 # same instant: no recovered click
+send 'vkq_fakehwmouse 27472 1 0; vkq_fakehwmouse 27472 3 0' 0.5 # same instant: 6b50 is not b1's carrier -> echo dropped (E)
 send 'vkq_fakehwmouse 27472 2 0' 0.3    # terminator (stray)
 # --- UIKit pointer clicks (pointer not locked) join the same stream
 send 'vkq_fakehwmouse ptr 1 1' 0.3       # click via UIKit: D on the pseudo device
@@ -131,11 +131,18 @@ send 'vkq_fakehwmouse ptr 1 1' 0.3       # press via UIKit...
 send 'vkq_fakehwmouse 27472 1 0' 0.3    # ...released by the GCMouse object: key UP
 send 'vkq_fakehwmouse ptr 2 1' 0.3       # secondary -> SDL button 3 (right)
 send 'vkq_fakehwmouse ptr 2 0' 0.3
+# --- the 1.2.3.6 loop: the named object says "left down" together with "right down"
+# while nobody presses fire; it is not b1's carrier (afa0 is) -> dropped, no shot.
+send 'vkq_fakehwmouse 44960 1 1' 0.3
+send 'vkq_fakehwmouse 44960 1 0' 0.3
+send 'vkq_fakehwmouse 27472 1 1; vkq_fakehwmouse 27472 3 1' 0.5
+send 'vkq_fakehwmouse 27472 3 0' 0.3
+send 'vkq_fakehwmouse 27472 1 0' 0.3    # alone, 300 ms later: a real edge from a non-carrier is applied (after 20 ms)
 send 'vkq_mouse' 1.5
 xcrun simctl io "$UDID" screenshot "$ARTS/$STAMPD-$PLAT-hwmouse-after.png" >/dev/null
 LOG="$DOCS/console.log"; [ -f "$LOG" ] || LOG="$DOCS/boot.log"
 echo "== engine button history"
-grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGXC] b)' "$LOG" | tail -36
+grep -a -E '^  (buttons:|g[0-9] |[ -]*[0-9.]+s [DURGXCE] b)' "$LOG" | tail -44
 want=(
 'D b1 dev=1234 g0 key 0>1 tbl=01'
 'D b1 dev=5678 g0 key 1>1 tbl=01'
@@ -156,7 +163,7 @@ want=(
 'D b3 dev=6b50 g0 key 0>1 tbl=04'
 'D b1 dev=6b50 g0 key 0>1 tbl=05'
 'U b1 dev=afa0 g0 key 1>0 tbl=04'
-'U b1 dev=6b50 g0 key 0>0 tbl=04'
+'E b1 dev=6b50 g-1 key 0>0 tbl=04'
 'U b3 dev=6b50 g0 key 1>0 tbl=00'
 'U b2 dev=6b50 g0 key 0>0 tbl=00'
 'D b1 dev=5200 g0 key 0>1 tbl=01'
@@ -165,8 +172,14 @@ want=(
 'U b1 dev=6b50 g0 key 1>0 tbl=00'
 'D b2 dev=5200 g0 key 0>1 tbl=02'
 'U b2 dev=5200 g0 key 1>0 tbl=00'
+'D b1 dev=afa0 g0 key 0>1 tbl=01'
+'U b1 dev=afa0 g0 key 1>0 tbl=00'
+'E b1 dev=6b50 g-1 key 0>0 tbl=00'
+'D b3 dev=6b50 g0 key 0>1 tbl=04'
+'U b3 dev=6b50 g0 key 1>0 tbl=00'
+'U b1 dev=6b50 g0 key 0>0 tbl=00'
 )
-hist=$(grep -a -E '^ +-?[0-9.]+s [DURGXC] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
+hist=$(grep -a -E '^ +-?[0-9.]+s [DURGXCE] b' "$LOG" | tail -${#want[@]} | sed -E 's/^ +-?[0-9.]+s //; s/ poll=.*//')
 i=0; fail=0
 while IFS= read -r line; do
 	case "$line" in "${want[$i]}"*) ;; *) echo "MISMATCH line $((i+1)): got '$line' want '${want[$i]}'"; fail=1 ;; esac

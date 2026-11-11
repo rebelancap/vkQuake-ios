@@ -22,7 +22,7 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -898,8 +904,366 @@
+@@ -898,8 +904,452 @@
  Emit key events for game controller buttons, including emulated buttons for analog sticks/triggers
  ================
  */
@@ -87,6 +87,25 @@
 +	double		edge_t[countof (buttonremap)]; // when it last reported each button
 +} hwmouse[VKQ_HWMOUSE_MAX];
 +static int hwmouse_gccount = -1;
++// Report echoes (issue #6, 1.2.3.6 dump): the named Razer object reports its LEFT
++// button only at the instant its RIGHT button changes — a full report sampled
++// into a stale state — and once it said "left down" that way nothing released it
++// for 12 s. So an edge from an object that is not the button's current CARRIER
++// (the object whose edge last moved that button) waits a moment; if the same
++// object reports a different button inside that window, the edge is an echo and
++// is dropped ('E'). The carrier's own edges — the one-object normal case — are
++// applied at once, with no added latency.
++#define VKQ_HWMOUSE_ECHO_WINDOW 0.02
++#define VKQ_HWMOUSE_PENDING_MAX 16
++static SDL_MouseID hwcarrier[countof (buttonremap)];
++static struct
++{
++	SDL_MouseID id;
++	int			button;
++	qboolean	down;
++	double		t;
++} hwpending[VKQ_HWMOUSE_PENDING_MAX];
++static int hwpending_count;
 +static hwgroup_t hwgroup[VKQ_HWMOUSE_MAX];
 +static int		 hwmouse_count, hwgroup_count;
 +static int		 hwmouse_mismatch[countof (buttonremap)];
@@ -98,7 +117,7 @@
 +{
 +	double	 t;
 +	unsigned dev;
-+	char	 what; // 'D' down, 'U' up, 'R' device removed, 'G' guard release, 'X' table full, 'C' GCMouse count changed (b = count)
++	char	 what; // 'D' down, 'U' up, 'R' device removed, 'G' guard release, 'X' table full, 'C' GCMouse count changed (b = count), 'E' echo edge dropped
 +	char	 button;
 +	char	 engine_before, engine_after;
 +	char	 group;
@@ -186,15 +205,11 @@
 +
 +// A mouse button edge from SDL. Returns false when the event is not a hardware
 +// (GCMouse) device's — the caller then takes the stock path.
-+qboolean IN_HwMouseButtonEvent (SDL_MouseID id, int button, qboolean down)
++static void IN_HwMouseApply (SDL_MouseID id, int button, qboolean down)
 +{
 +	int		   slot, bit, key;
 +	qboolean   before;
 +	hwgroup_t *g;
-+	if (id == 0 || id == SDL_TOUCH_MOUSEID || id == SDL_PEN_MOUSEID) // global pointer / synthetic / vkq_fakemouseclick
-+		return false;
-+	if (button < 1 || button > VKQ_HWMOUSE_BUTTONS)
-+		return false;
 +	bit = 1 << (button - 1);
 +	key = buttonremap[button - 1];
 +	before = keydown[key];
@@ -203,8 +218,9 @@
 +	{
 +		Key_Event (key, down); // no row to track it in: the stock, stateless behaviour
 +		IN_HwMouseLog ('X', id, -1, button, before);
-+		return true;
++		return;
 +	}
++	hwcarrier[button - 1] = id;
 +	g = &hwgroup[hwmouse[slot].group];
 +	if (down)
 +	{
@@ -230,7 +246,66 @@
 +	hwmouse[slot].edge_t[button - 1] = Sys_DoubleTime ();
 +	hwmouse_mismatch[button - 1] = 0;
 +	IN_HwMouseLog (down ? 'D' : 'U', id, hwmouse[slot].group, button, before);
++}
++
++static void IN_HwMousePendingDrop (int i)
++{
++	hwpending[i] = hwpending[--hwpending_count];
++}
++
++qboolean IN_HwMouseButtonEvent (SDL_MouseID id, int button, qboolean down)
++{
++	int	   i;
++	double now;
++	if (id == 0 || id == SDL_TOUCH_MOUSEID || id == SDL_PEN_MOUSEID) // global pointer / synthetic / vkq_fakemouseclick
++		return false;
++	if (button < 1 || button > VKQ_HWMOUSE_BUTTONS)
++		return false;
++	now = Sys_DoubleTime ();
++	// any edge from this object on another button inside the window makes the
++	// waiting edges from it echoes
++	for (i = 0; i < hwpending_count;)
++	{
++		if (hwpending[i].id == id && hwpending[i].button != button && now - hwpending[i].t < VKQ_HWMOUSE_ECHO_WINDOW)
++		{
++			IN_HwMouseLog ('E', id, -1, hwpending[i].button, keydown[buttonremap[hwpending[i].button - 1]]);
++			IN_HwMousePendingDrop (i);
++			continue;
++		}
++		i++;
++	}
++	if (hwcarrier[button - 1] == 0 || hwcarrier[button - 1] == id || hwpending_count == VKQ_HWMOUSE_PENDING_MAX)
++	{
++		IN_HwMouseApply (id, button, down);
++		return true;
++	}
++	hwpending[hwpending_count].id = id;
++	hwpending[hwpending_count].button = button;
++	hwpending[hwpending_count].down = down;
++	hwpending[hwpending_count].t = now;
++	hwpending_count++;
 +	return true;
++}
++
++// Waiting edges whose window passed without a sibling edge are real.
++static void IN_HwMousePendingFlush (void)
++{
++	int	   i;
++	double now = Sys_DoubleTime ();
++	for (i = 0; i < hwpending_count;)
++	{
++		if (now - hwpending[i].t >= VKQ_HWMOUSE_ECHO_WINDOW)
++		{
++			SDL_MouseID id = hwpending[i].id;
++			int			button = hwpending[i].button;
++			qboolean	down = hwpending[i].down;
++			IN_HwMousePendingDrop (i);
++			IN_HwMouseApply (id, button, down);
++			i = 0; // the queue moved
++			continue;
++		}
++		i++;
++	}
 +}
 +
 +// SDL_EVENT_MOUSE_REMOVED: the buttons whose latest press came from that object
@@ -238,6 +313,16 @@
 +void IN_HwMouseRemoved (SDL_MouseID id)
 +{
 +	int i, b, gi = -1, gone = 0;
++	for (i = 0; i < hwpending_count;)
++	{
++		if (hwpending[i].id == id)
++			IN_HwMousePendingDrop (i);
++		else
++			i++;
++	}
++	for (b = 0; b < VKQ_HWMOUSE_BUTTONS; b++)
++		if (hwcarrier[b] == id)
++			hwcarrier[b] = 0;
 +	for (i = 0; i < hwmouse_count; i++)
 +	{
 +		if (hwmouse[i].id != id)
@@ -371,6 +456,7 @@
 +static void IN_HwMouseFrame (void)
 +{
 +	int n = VKQ_iOS_MouseCount ();
++	IN_HwMousePendingFlush ();
 +	if (n != hwmouse_gccount)
 +	{
 +		if (hwmouse_gccount >= 0)

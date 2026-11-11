@@ -5,10 +5,35 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.6 (57)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.7. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.7 (58)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.8. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-10) — #6: reporter's 1.2.3.5 dumps → 1.2.3.6 test build
+## Last round (2026-11-11) — #6: reporter's 1.2.3.6 dump → 1.2.3.7 test build; #9 closed by reporter
+- Reporter (iPadOS 27.2.1 now) on 1.2.3.6: another shooting loop. FACTS: the named Razer
+  object b720 reports b1 ONLY at the same ms as its own b3 edges (5/5 in the dump); two of
+  those say "down" while nobody presses fire (-30.070 with U b3, -26.962 with D b3) and it
+  never releases → fire held -26.962 → -14.878 (next real click's release). First loop
+  -32.062 → -27.044 was the nameless object's press released only by its removal. The UIKit
+  pointer device 5200 was SILENT the whole dump (even lk=0); the dump lists the
+  UITrackingElement window FIRST now → recognizer on vkq_key_window() likely on the wrong
+  window.
+- Fix (patch 0040): per-button CARRIER = object whose edge last moved the button; an edge from
+  a non-carrier waits 20 ms (hwpending) and is dropped ('E') if the same object reports a
+  different button inside the window; carrier edges apply immediately; removal clears
+  carrier/pending. Shell: recognizer installed on EVERY scene window on each activation,
+  `ptrrec=N` in the vkq_mouse iOS line.
+- Verified: syntax checks OK; sim-verify-hwmouse.sh PASS (32 assertions incl. the exact
+  -26.962 echo → `E`, no key press); ptrrec=1 on the sim; screenshots
+  artifacts/sim/2026-11-11-ios-hwmouse-*; sim shut down. Published OTA_PUBLIC_GATE=1 (first
+  attempt failed: notes 432 > 420 chars — IPAs were already exported, re-ran staging only);
+  served IPA == export, 1.2.3.7/58, no Remote Console. Copy build/ota/vkQuake-1.2.3.7-iOS.ipa;
+  reply build/reply-6-1.2.3.7.md (`<link>`).
+- #9: reporter accepted the explanation and asked to close; `gh issue close` was DENIED by
+  the permission classifier — Austin closes it (fov/gamma fix stays on the branch).
+- Open: why 5200 went silent (window order vs iPadOS 27.2.1); the next dump's `ptrrec=` and
+  any 5200 lines answer it. If the echo filter holds, this is the release candidate.
+
+## Earlier round (2026-11-10) — #6: reporter's 1.2.3.5 dumps → 1.2.3.6 test build
 - Same day, on the branch for the 1.2.4 train: README FAQ now says maps/mod content download
   from servers (bdb9d9e). **#9 (autoexec.cfg "not parsed")**: it IS executed by quake.rc; the
   iOS Settings page pushed `fov`/`gamma` after it every launch. Fixed: pushed only when the
