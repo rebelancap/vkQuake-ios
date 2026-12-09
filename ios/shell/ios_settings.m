@@ -729,6 +729,7 @@ int VKQ_iOS_SettingsSheetOpen (void) { return vkq_settings_depth > 0 ? 1 : 0; }
 		// control, which covers stick-on-the-right and every position between.
 		mkrow (@"Customize Touch Layout…", @"layoutEdit", ROW_BUTTON, 0, 0, 0),
 		mkrow (@"Fire Haptics", @"haptics", ROW_SWITCH, 0, 1, 1),
+		mkrow (@"Drag Fire to Look", @"fireDragLook", ROW_SWITCH, 0, 1, 1),
 	]];
 	{
 		NSMutableArray<VKQRow *> *gameplay = [NSMutableArray arrayWithArray:@[

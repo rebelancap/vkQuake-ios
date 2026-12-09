@@ -5,10 +5,21 @@ Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0
 0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
 2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
 and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves test build 1.2.3.7 (58)** from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.8. Local branch `vr-notes-private` holds the unpushed VR docs.
+chain verified). `main` = `origin/main` = release. **OTA hub now serves dev build 1.2.3.8 (59)** (Remote Console on; for Austin) from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.9. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md is gitignored (local-only).
 
-## Last round (2026-11-11) — #6: reporter's 1.2.3.6 dump → 1.2.3.7 test build; #9 closed by reporter
+## Last round (2026-12-09) — #10 Drag Fire to Look → dev build 1.2.3.8 for Austin
+- New issue #10 (sykoskorp10n): touch play cannot aim while shooting. Implemented like Perfect
+  Dark's D-113: in ios_touch.m touchesBegan, the finger landing on the button with ident
+  "fire" also becomes `lookTouch` (if none) — drags turn the view, lift releases both. Settings
+  > Touch: "Drag Fire to Look" (`fireDragLook`, default on). Shell-only change.
+- Verified: sim build + scripts/sim-verify.sh content screenshot (overlay visible); real-finger
+  drag cannot be injected on the sim → Austin tests on device. Published WITHOUT the public
+  gate (dev build); served IPA == export, 1.2.3.8/59. #6 is quiet since 2026-11-19 (reporter's
+  SideStore broke on an iPadOS beta); Austin may close it. Carry-over on the branch for 1.2.4:
+  mouse work, #9 fix, README FAQ, #10.
+
+## Earlier round (2026-11-11) — #6: reporter's 1.2.3.6 dump → 1.2.3.7 test build; #9 closed by reporter
 - Reporter (iPadOS 27.2.1 now) on 1.2.3.6: another shooting loop. FACTS: the named Razer
   object b720 reports b1 ONLY at the same ms as its own b3 edges (5/5 in the dump); two of
   those say "down" while nobody presses fire (-30.070 with U b3, -26.962 with D b3) and it

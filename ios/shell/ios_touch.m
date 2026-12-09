@@ -930,6 +930,16 @@ const char *VKQ_iOS_AppVersion (void)
 			if (b.haptic && vkq_setting_f ("haptics", 1.0f) > 0.5f)
 				[haptics impactOccurred];
 #endif
+			// Issue #10 ("Drag Fire to Look", as Perfect Dark's D-113): the finger
+			// holding FIRE also turns the view while it drags, so you can track a
+			// target without a second finger. Only if no other finger is looking;
+			// the button stays held until this finger lifts (endTouches releases
+			// both). Matched by ident, so a moved button keeps the behaviour.
+			if (!lookTouch && [b.ident isEqualToString:@"fire"] && vkq_setting_f ("fireDragLook", 1.0f) > 0.5f)
+			{
+				lookTouch = t;
+				lastLook = p;
+			}
 			continue;
 		}
 		// move-stick zone: the draggable circle (default ~ the old left half)
