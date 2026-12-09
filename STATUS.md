@@ -1,14 +1,26 @@
 # STATUS — vkQuake iOS
 
 ## Current state
-Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with a 31-patch overlay (0001-0040,
-0015/0016 retired) plus 3 SDL patches. **Public release 1.2.3** (tag `v1.2.3`, build 51,
-2026-11-04 20:19 UTC) is live on GitHub, the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/)
-and the SideStore sources (quake-ports + all-ports, iOS + visionOS all serve 1.2.3; dispatch
-chain verified). `main` = `origin/main` = release. **OTA hub now serves dev build 1.2.3.8 (59)** (Remote Console on; for Austin) from branch `issue6-mouse-buttons` (NOT merged to main, no GitHub release); next dev build is 1.2.3.9. Local branch `vr-notes-private` holds the unpushed VR docs.
-DECISIONS.md is gitignored (local-only).
+Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with the overlay (0001-0040, 0015/0016
+retired) plus 4 SDL patches. **Public release 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) is
+live on GitHub and the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/); SideStore
+source chain triggered (see Last round). `main` = `origin/main` = release; branch
+`issue6-mouse-buttons` is merged (fast-forward) and can be deleted. Next OTA dev build is
+1.2.4.1. Local branch `vr-notes-private` holds the unpushed VR docs. DECISIONS.md is
+gitignored (local-only).
 
-## Last round (2026-12-09) — #10 Drag Fire to Look → dev build 1.2.3.8 for Austin
+## Last round (2026-12-09, later) — v1.2.4 released
+- Austin tested 1.2.3.8 on device ("works well") and chose 1.2.4. Shipped: Drag Fire to Look
+  (#10), hardware-mouse button ownership (#6, through 1.2.3.7), autoexec fov/gamma (#9),
+  README FAQ. sim-verify.sh + sim-verify-hwmouse.sh PASS on the 1.2.4 sim build; OTA
+  published (3-component version → public gate automatic, no Remote Console); both IPAs read
+  1.2.4; release v1.2.4 created with notes build/notes-1.2.4.md; dispatch chain checked after.
+- Program-wide: Austin wants Drag Fire to Look in the Quake 2/3/4 ports too; none has it.
+  Queued at the top of Next steps in q2repro-ios/quake3e-ios/openQ4-ios STATUS.md
+  (quake3e's STATUS.md is gitignored there — local note only).
+- #6 and #10 can be closed by Austin (reporter on #6 quiet since 11-19).
+
+## Earlier round (2026-12-09) — #10 Drag Fire to Look → dev build 1.2.3.8 for Austin
 - New issue #10 (sykoskorp10n): touch play cannot aim while shooting. Implemented like Perfect
   Dark's D-113: in ios_touch.m touchesBegan, the finger landing on the button with ident
   "fire" also becomes `lookTouch` (if none) — drags turn the view, lift releases both. Settings
