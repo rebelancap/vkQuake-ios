@@ -1,8 +1,167 @@
-diff --git a/Quake/gl_rmain.c b/Quake/gl_rmain.c
-index a3880706..e412f585 100644
---- a/Quake/gl_rmain.c
-+++ b/Quake/gl_rmain.c
-@@ -350,6 +350,25 @@ static void R_SetupMatrices ()
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 26a817fe..48e3495d 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
+@@ -156,12 +156,31 @@ void IN_SendKeyEvents (void)
+ 			VID_FocusGained ();
+ 			break;
+ 		case SDL_EVENT_WINDOW_FOCUS_LOST:
++#ifdef VKQ_VISIONOS
++			// overlay 0010: entering stereoscopic 3D hides the 2D window, which fires
++			// focus-lost — but the game keeps playing on the immersive panel, so keep
++			// sound running and skip the focus bookkeeping.
++			{
++				extern int vkq_stereo3d_active;
++				if (vkq_stereo3d_active)
++					break;
++			}
++#endif
+ 			S_BlockSound ();
+ 			VID_FocusLost ();
+ 			break;
+ 		// data1/data2 are in pixels, matching vid.width/height, and this also
+ 		// fires when only the display scale changes
+ 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
++#ifdef VKQ_VISIONOS
++			// overlay 0010: while the 3D render-size override is active the panel
++			// resolution must not follow the (small, parked) 2D window.
++			{
++				extern int vkq_stereo3d_active, vkq_stereo3d_vidw;
++				if (vkq_stereo3d_active && vkq_stereo3d_vidw > 0)
++					break;
++			}
++#endif
+ 			vid.width = event.window.data1;
+ 			vid.height = event.window.data2;
+ 			vid.restart_next_frame = true;
+diff --git a/Quake/platform/main.c b/Quake/platform/main.c
+index f604be33..04e282cb 100644
+--- a/Quake/platform/main.c
++++ b/Quake/platform/main.c
+@@ -24,7 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "quakedef.h"
+ #include <stdio.h>
+ 
+-#ifdef USE_SDL3
++#if defined(USE_SDL3) && !defined(VKQ_SWIFT_MAIN)
+ // provides the WinMain shim; must be included in the file that defines main ()
+ #include <SDL3/SDL_main.h>
+ #endif
+@@ -93,7 +93,15 @@ void VKQ_iOS_EngineFrame (void)
+ }
+ #endif
+ 
++#ifdef VKQ_SWIFT_MAIN
++// vkquake-ios overlay 0010 (visionOS): the app entry is a SwiftUI @main (required
++// to declare the stereoscopic ImmersiveSpace), so SDL's UIApplicationMain wrapper
++// is bypassed. The shell calls SDL_SetMainReady() and then this function directly
++// once the SwiftUI window scene is connected.
++int vkq_engine_main (int argc, char *argv[])
++#else
+ int main (int argc, char *argv[])
++#endif
+ {
+ 	double time, oldtime, newtime;
+ 
+diff --git a/Quake/renderer/passes.c b/Quake/renderer/passes.c
+index 5a780abe..5887bc4e 100644
+--- a/Quake/renderer/passes.c
++++ b/Quake/renderer/passes.c
+@@ -508,6 +508,21 @@ void R_CreateFrameBuffers (const render_framebuffer_images_t *images)
+ 	}
+ }
+ 
++#ifdef VKQ_VISIONOS
++// overlay 0010: the UI pass's render pass (current variant), so gl_vidsdl.c can
++// build the stereo present-image framebuffers compatible with it.
++VkRenderPass R_UIRenderPass (void)
++{
++	const main_render_pass_variant_t variant = R_UseMBOIT () ? MAIN_RENDER_PASS_MBOIT : R_UseWBOIT () ? MAIN_RENDER_PASS_OIT : MAIN_RENDER_PASS_STANDARD;
++	const frame_desc_t				*frame = &current_layout.variants[variant];
++	for (uint32_t pass = 0; pass < frame->pass_count; ++pass)
++		if (frame->passes[pass].target == FRAME_TARGET_UI)
++			return physical_passes[variant][pass].handles[MAIN_RENDER_PASS_STENCIL_CLEAR];
++	Sys_Error ("R_UIRenderPass: no UI pass");
++	return VK_NULL_HANDLE;
++}
++#endif
++
+ typedef struct screen_effect_constants_s
+ {
+ 	uint32_t clamp_size_x;
+@@ -779,12 +794,19 @@ uint32_t R_RecordFrame (
+ 
+ 	uint32_t submit_count = 0;
+ 	bool	 recording_started = false;
++#ifdef VKQ_VISIONOS
++	// overlay 0010: the stereo present image stands in for the swapchain image.
++	const VkFramebuffer ui_override = parms->ui_framebuffer_override;
++	const bool			ui_target = swapchain_acquired || (ui_override != VK_NULL_HANDLE);
++#else
++	const bool ui_target = swapchain_acquired;
++#endif
+ 	for (uint32_t i = 0; i < frame->step_count; ++i)
+ 	{
+ 		const frame_step_t *step = &frame->steps[i];
+ 		// The UI pass includes the swapchain attachment even without a postprocess draw.
+ 		// Skip the entire pass and its readback unless we own an acquired image.
+-		if (!swapchain_acquired && (step->type == FRAME_READBACK || frame->passes[step->pass].target == FRAME_TARGET_UI))
++		if ((!swapchain_acquired && step->type == FRAME_READBACK) || (!ui_target && frame->passes[step->pass].target == FRAME_TARGET_UI))
+ 			continue;
+ 		if (step->type == FRAME_PREPARED_COMMANDS || !recording_started)
+ 		{
+@@ -822,11 +844,17 @@ uint32_t R_RecordFrame (
+ 					command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+ 					0, 0, NULL, 0, NULL, 1, &barrier);
+ 			}
++#ifdef VKQ_VISIONOS
++			const VkFramebuffer framebuffer = (ui && ui_override != VK_NULL_HANDLE) ? ui_override : physical->framebuffers[image];
++			assert ((ui && ui_override != VK_NULL_HANDLE) || image < physical->framebuffer_count);
++#else
++			const VkFramebuffer framebuffer = physical->framebuffers[image];
+ 			assert (image < physical->framebuffer_count);
++#endif
+ 			const VkRenderPassBeginInfo begin = {
+ 				.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+ 				.renderPass = physical->handles[ui || Sky_NeedStencil () ? MAIN_RENDER_PASS_STENCIL_CLEAR : MAIN_RENDER_PASS_NO_STENCIL],
+-				.framebuffer = physical->framebuffers[image],
++				.framebuffer = framebuffer,
+ 				.renderArea = {{0, 0}, {ui ? parms->vid_width : parms->render_width, ui ? parms->vid_height : parms->render_height}},
+ 				.clearValueCount = ui ? 0 : physical->attachment_count,
+ 				.pClearValues = clear_values,
+diff --git a/Quake/renderer/passes.h b/Quake/renderer/passes.h
+index 1a39ee92..98ef7a0c 100644
+--- a/Quake/renderer/passes.h
++++ b/Quake/renderer/passes.h
+@@ -68,6 +68,13 @@ typedef struct end_rendering_parms_s
+ 	bool		 menu		   : 1;
+ 	bool		 ray_debug	   : 1;
+ 	uint32_t	 vid_height	   : 20;
++#ifdef VKQ_VISIONOS
++	uint32_t	 stereo3d	   : 1; // overlay 0010: route GUI+postprocess to the present image
++	uint32_t	 stereo3d_eye  : 2; // eye this frame rendered (latched for the compositor)
++	// overlay 0010: when set, the UI pass renders into this framebuffer (the stereo
++	// present image) instead of a swapchain framebuffer, with or without an acquire.
++	VkFramebuffer ui_framebuffer_override;
++#endif
+ 	uint32_t	 render_width;
+ 	uint32_t	 render_height;
+ 	float		 time;
+@@ -96,6 +103,9 @@ typedef struct
+ 
+ void	 R_CreateFrameBuffers (const render_framebuffer_images_t *images);
+ void	 R_DestroyFrameBuffers (void);
++#ifdef VKQ_VISIONOS
++VkRenderPass R_UIRenderPass (void); // overlay 0010: current variant's UI pass, for offscreen UI framebuffers
++#endif
+ uint32_t R_RecordFrame (
+ 	end_rendering_parms_t *parms, bool swapchain_acquired, uint32_t swapchain_index, VkCommandBuffer *submit_buffers, uint32_t submit_capacity,
+ 	void (*record_readback) (void *), void *readback_data);
+diff --git a/Quake/renderer/render.c b/Quake/renderer/render.c
+index 9b7489ea..6a3fce05 100644
+--- a/Quake/renderer/render.c
++++ b/Quake/renderer/render.c
+@@ -351,6 +351,25 @@ static void R_SetupMatrices ()
  	TranslationMatrix (translation_matrix, -r_refdef.vieworg[0], -r_refdef.vieworg[1], -r_refdef.vieworg[2]);
  	MatrixMultiply (vulkan_globals.view_matrix, translation_matrix);
  
@@ -28,11 +187,11 @@ index a3880706..e412f585 100644
  	// View projection matrix
  	memcpy (vulkan_globals.view_projection_matrix, vulkan_globals.projection_matrix, 16 * sizeof (float));
  	MatrixMultiply (vulkan_globals.view_projection_matrix, vulkan_globals.view_matrix);
-diff --git a/Quake/gl_screen.c b/Quake/gl_screen.c
-index fbb38e04..5784b39d 100644
---- a/Quake/gl_screen.c
-+++ b/Quake/gl_screen.c
-@@ -827,10 +827,20 @@ static void SCR_DrawFPS (cb_context_t *cbx)
+diff --git a/Quake/renderer/screen.c b/Quake/renderer/screen.c
+index 62695bde..d94d72ee 100644
+--- a/Quake/renderer/screen.c
++++ b/Quake/renderer/screen.c
+@@ -832,10 +832,20 @@ static void SCR_DrawFPS (cb_context_t *cbx)
  	{
  		char st[16];
  		int	 x, y;
@@ -53,7 +212,7 @@ index fbb38e04..5784b39d 100644
  		Draw_String (cbx, x, y, st);
  	}
  }
-@@ -2289,7 +2299,35 @@ WARNING: be very careful calling this from elsewhere, because the refresh
+@@ -2294,7 +2304,35 @@ WARNING: be very careful calling this from elsewhere, because the refresh
  needs almost the entire 256k of stack space!
  ==================
  */
@@ -89,7 +248,7 @@ index fbb38e04..5784b39d 100644
  {
  	if (!scr_initialized || !con_initialized || in_update_screen)
  		return; // not initialized yet
-@@ -2320,6 +2358,16 @@ void SCR_UpdateScreen (qboolean use_tasks)
+@@ -2325,6 +2363,16 @@ void SCR_UpdateScreen (qboolean use_tasks)
  	// decide on the height of the console
  	con_forcedup = !cl.worldmodel || cls.signon != SIGNONS;
  
@@ -106,7 +265,7 @@ index fbb38e04..5784b39d 100644
  	task_handle_t begin_rendering_task = INVALID_TASK_HANDLE;
  	if (!GL_BeginRendering (use_tasks, &begin_rendering_task, &glwidth, &glheight))
  	{
-@@ -2339,7 +2387,7 @@ void SCR_UpdateScreen (qboolean use_tasks)
+@@ -2344,7 +2392,7 @@ void SCR_UpdateScreen (qboolean use_tasks)
  		task_handle_t setup_frame_task = Task_AllocateAndAssignFunc (SCR_SetupFrame, NULL, 0);
  		task_handle_t draw_gui_task = Task_AllocateAndAssignFunc (SCR_DrawGUI, NULL, 0);
  		V_RenderView (use_tasks, begin_rendering_task, setup_frame_task, draw_done_task, draw_gui_task);
@@ -115,7 +274,7 @@ index fbb38e04..5784b39d 100644
  
  		Task_AddDependency (begin_rendering_task, draw_gui_task);
  		Task_AddDependency (setup_frame_task, draw_gui_task);
-@@ -2361,7 +2409,7 @@ void SCR_UpdateScreen (qboolean use_tasks)
+@@ -2366,7 +2414,7 @@ void SCR_UpdateScreen (qboolean use_tasks)
  		S_ExtraUpdate ();
  		SCR_DrawGUI (NULL);
  		SCR_DrawDone (NULL);
@@ -124,15 +283,77 @@ index fbb38e04..5784b39d 100644
  	}
  
  	in_update_screen = false;
-diff --git a/Quake/gl_vidsdl.c b/Quake/gl_vidsdl.c
-index 737bf404..3a768a11 100644
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -154,6 +154,34 @@ static vulkan_memory_t	depth_buffer_memory;
- static VkImageView		depth_buffer_view;
- static vulkan_memory_t	color_buffers_memory[NUM_COLOR_BUFFERS];
- static VkImageView		color_buffers_view[NUM_COLOR_BUFFERS];
+diff --git a/Quake/renderer/swapchain.c b/Quake/renderer/swapchain.c
+index 504a8f8d..bd6c1600 100644
+--- a/Quake/renderer/swapchain.c
++++ b/Quake/renderer/swapchain.c
+@@ -89,6 +89,24 @@ void R_InitSwapchainFunctions (void)
+ 
+ qboolean R_CreateSwapchain (VkPhysicalDevice physical_device, VkSurfaceKHR surface, float vsync, void *exclusive_monitor, swapchain_images_t *images)
+ {
++#ifdef VKQ_VISIONOS
++	// overlay 0010: while the 3D render-size override is active the window
++	// swapchain is never acquired or presented, and the (parked/animating)
++	// window surface extent will not match the panel override — the extent
++	// guard below would fail forever and leave render_resources_created false
++	// (engine alive but never rendering; sim-diagnosed). Skip the swapchain:
++	// zero images means the ui-framebuffer loops no-op and the stereo present
++	// framebuffers carry the GUI+postprocess pass instead.
++	extern int vkq_stereo3d_active, vkq_stereo3d_vidw;
++	if (vkq_stereo3d_active && vkq_stereo3d_vidw > 0)
++	{
++		num_swap_chain_images = 0;
++		images->count = 0;
++		images->views = swapchain_images_views;
++		Sys_Printf ("3D override: skipping window swapchain\n");
++		return true;
++	}
++#endif
+ 	VkSurfaceCapabilitiesKHR vulkan_surface_capabilities;
+ 	uint32_t				 i;
+ 	VkResult				 err;
+diff --git a/Quake/renderer/targets.c b/Quake/renderer/targets.c
+index 77ec0917..24fa5dd5 100644
+--- a/Quake/renderer/targets.c
++++ b/Quake/renderer/targets.c
+@@ -887,6 +887,16 @@ static void GL_CreateFrameBuffers (uint32_t image_count, const VkImageView *swap
+ 	R_CreateFrameBuffers (&images);
+ }
+ 
++#ifdef VKQ_VISIONOS
++// vkquake-ios overlay 0010: the UI-pass colour attachment the swapchain
++// framebuffers use, for the offscreen stereo present framebuffers that
++// video_sdl.c builds against R_UIRenderPass ().
++VkImageView R_UIColorTargetView (void)
++{
++	return ui_color_buffer_view ? ui_color_buffer_view : color_buffers_view[0];
++}
 +
++#endif
+ void R_CreateRenderTargets (VkPhysicalDevice physical_device, uint32_t image_count, const VkImageView *swapchain_views)
+ {
+ 	GL_CreateColorBuffer (physical_device);
+diff --git a/Quake/renderer/targets.h b/Quake/renderer/targets.h
+index df6797b7..a46af8d7 100644
+--- a/Quake/renderer/targets.h
++++ b/Quake/renderer/targets.h
+@@ -30,5 +30,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ void R_CreateRenderTargets (VkPhysicalDevice physical_device, uint32_t image_count, const VkImageView *swapchain_views);
+ void R_DestroyRenderTargets (void);
+ void R_UpdateRenderTargetDescriptors (VkBuffer palette_octree_buffer, VkBufferView palette_buffer_view);
++#ifdef VKQ_VISIONOS
++VkImageView R_UIColorTargetView (void); // vkquake-ios overlay 0010
++#endif
+ 
+ #endif
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index ed34b6b9..43c8c8f0 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -142,6 +142,34 @@ static VkBuffer			palette_colors_buffer;
+ static VkBufferView		palette_buffer_view;
+ static VkBuffer			palette_octree_buffer;
+ 
 +#ifdef VKQ_VISIONOS
 +// vkquake-ios overlay 0010 — visionOS stereoscopic "3D screen" state. The shell
 +// (VKQHostViewController / VKQImmersive) drives these: while active, the engine
@@ -160,10 +381,11 @@ index 737bf404..3a768a11 100644
 +static VkFramebuffer   vkq_stereo_present_fb[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
 +static int			   vkq_stereo_present_w = 0, vkq_stereo_present_h = 0; // actual image extent
 +#endif
- static vulkan_memory_t	oit_accum_buffer_memory;
- static vulkan_memory_t	oit_reveal_buffer_memory;
- static VkImageView		oit_accum_buffer_view;
-@@ -276,6 +304,10 @@ VID_GetCurrentWidth
++
+ static PFN_vkGetInstanceProcAddr				fpGetInstanceProcAddr;
+ static PFN_vkGetDeviceProcAddr					fpGetDeviceProcAddr;
+ static PFN_vkDestroySurfaceKHR					fpDestroySurfaceKHR;
+@@ -201,6 +229,10 @@ VID_GetCurrentWidth
  static int VID_GetCurrentWidth (void)
  {
  	int w = 0, h = 0;
@@ -174,7 +396,7 @@ index 737bf404..3a768a11 100644
  #ifdef USE_SDL3
  	SDL_GetWindowSizeInPixels (draw_context, &w, &h);
  #else
-@@ -292,6 +324,10 @@ VID_GetCurrentHeight
+@@ -217,6 +249,10 @@ VID_GetCurrentHeight
  static int VID_GetCurrentHeight (void)
  {
  	int w = 0, h = 0;
@@ -185,33 +407,21 @@ index 737bf404..3a768a11 100644
  #ifdef USE_SDL3
  	SDL_GetWindowSizeInPixels (draw_context, &w, &h);
  #else
-@@ -2502,6 +2538,21 @@ GL_CreateSwapChain
- */
- static qboolean GL_CreateSwapChain (void)
- {
-+#ifdef VKQ_VISIONOS
-+	// overlay 0010: while the 3D render-size override is active the window
-+	// swapchain is never acquired or presented, and the (parked/animating)
-+	// window surface extent will not match the panel override — the extent
-+	// guard below would fail forever and leave render_resources_created false
-+	// (engine alive but never rendering; sim-diagnosed). Skip the swapchain:
-+	// zero images means the ui-framebuffer loops no-op and the stereo present
-+	// framebuffers carry the GUI+postprocess pass instead.
-+	if (vkq_stereo3d_active && vkq_stereo3d_vidw > 0)
-+	{
-+		num_swap_chain_images = 0;
-+		Sys_Printf ("3D override: skipping window swapchain\n");
-+		return true;
-+	}
-+#endif
- 	uint32_t i;
- 	VkResult err;
+@@ -1629,6 +1665,145 @@ void GL_UpdateDescriptorSets (void)
+ 		R_UpdateRenderTargetDescriptors (palette_octree_buffer, palette_buffer_view);
+ }
  
-@@ -2820,6 +2871,96 @@ static void GL_CreateFrameBuffers (void)
- 		.swapchain = swapchain_images_views,
- 	};
- 	R_CreateFrameBuffers (&images);
++/*
++===============
++GL_CreateStereoPresentTargets -- vkquake-ios overlay 0010 (empty off visionOS)
 +
++Since 1.38.0 the render targets live in targets.c (R_CreateRenderTargets); the
++visionOS per-eye present images are built right after them, against the UI
++colour attachment that file exposes as R_UIColorTargetView ().
++===============
++*/
++static void GL_CreateStereoPresentTargets (void)
++{
 +#ifdef VKQ_VISIONOS
 +	VkResult err;
 +	// overlay 0010: offscreen "present image" for stereoscopic 3D. In 3D the swapchain
@@ -287,7 +497,7 @@ index 737bf404..3a768a11 100644
 +		framebuffer_create_info.height = vid.height;
 +		framebuffer_create_info.layers = 1;
 +
-+		VkImageView stereo_attachments[2] = {images.ui_color, vkq_stereo_present_view[vkq_eye_i]};
++		VkImageView stereo_attachments[2] = {R_UIColorTargetView (), vkq_stereo_present_view[vkq_eye_i]};
 +		framebuffer_create_info.pAttachments = stereo_attachments;
 +
 +		assert (vkq_stereo_present_fb[vkq_eye_i] == VK_NULL_HANDLE);
@@ -301,16 +511,18 @@ index 737bf404..3a768a11 100644
 +		vkq_stereo_present_h = (int)vid.height;
 +	}
 +#endif
- }
- 
- /*
-@@ -2965,6 +3106,35 @@ static void GL_DestroyRenderResources (void)
- 		swapchain_images[i] = VK_NULL_HANDLE;
- 	}
- 
++}
++
++/*
++===============
++GL_DestroyStereoPresentTargets -- vkquake-ios overlay 0010 (empty off visionOS)
++===============
++*/
++static void GL_DestroyStereoPresentTargets (void)
++{
 +#ifdef VKQ_VISIONOS
 +	// overlay 0010: tear down the stereo present target with the other framebuffers
-+	// (recreated by GL_CreateFrameBuffers on restart/resize). NULL the globals
++	// (recreated by GL_CreateStereoPresentTargets on restart/resize). NULL the globals
 +	// BEFORE destroying so VKQ_Get3DPresentMTLTexture can never hand the
 +	// immersive render thread a texture that is being destroyed (a vid restart
 +	// during 3D would otherwise race the compositor's per-frame blit).
@@ -336,12 +548,29 @@ index 737bf404..3a768a11 100644
 +		R_FreeVulkanMemory (&vkq_stereo_present_memory[vkq_eye_i], &num_vulkan_misc_allocations);
 +	}
 +#endif
++}
 +
- 	for (int i = 0; i < DOUBLE_BUFFERED; ++i)
- 	{
- 		vkDestroySemaphore (vulkan_globals.device, image_aquired_semaphores[i], NULL);
-@@ -3476,7 +3646,17 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
- 	qboolean swapchain_acquired = parms->swapchain && GL_AcquireNextSwapChainImage ();
+ static void GL_CreateRenderResources (void)
+ {
+ 	if (sv.active && cls.signon < 1) // server has loaded the map but client hasn't called R_NewMap yet - wait until next frame
+@@ -1643,6 +1818,7 @@ static void GL_CreateRenderResources (void)
+ 
+ 	VID_GetRenderSize (&vid.render_width, &vid.render_height);
+ 	R_CreateRenderTargets (vulkan_physical_device, images.count, images.views);
++	GL_CreateStereoPresentTargets (); // vkquake-ios overlay 0010
+ 	R_CreatePipelines ();
+ 
+ 	render_resources_created = true;
+@@ -1663,6 +1839,7 @@ static void GL_DestroyRenderResources (void)
+ 
+ 	R_DestroyPipelines ();
+ 
++	GL_DestroyStereoPresentTargets (); // vkquake-ios overlay 0010
+ 	R_DestroyRenderTargets ();
+ 
+ 	R_DestroySwapchain ();
+@@ -1966,7 +2143,17 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
+ 	qboolean		  swapchain_acquired = parms->swapchain && R_AcquireSwapchainImage (cb_index, vid_vsync.value, vid_maxframelatency.value, &frame);
  	if (frame_timing_enabled)
  		rs_gpuwaitaccum_us += (uint32_t)((Sys_DoubleTime () - display_wait_start) * 1000000.0);
 +#ifdef VKQ_VISIONOS
@@ -358,9 +587,9 @@ index 737bf404..3a768a11 100644
  	{
  		cb_context_t *cbx = vulkan_globals.secondary_cb_contexts[SCBX_POST_PROCESS];
  
-@@ -3597,6 +3777,19 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
- 			num_images_acquired -= 1;
- 	}
+@@ -2042,6 +2229,20 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
+ 	if (swapchain_acquired)
+ 		R_PresentSwapchainImage (&frame);
  
 +#ifdef VKQ_VISIONOS
 +	// overlay 0010: latch which eye the present image now holds so the immersive
@@ -375,10 +604,11 @@ index 737bf404..3a768a11 100644
 +	}
 +#endif
 +
++
  	frame_submitted[cb_index] = true;
  	current_cb_index = (current_cb_index + 1) % DOUBLE_BUFFERED;
  }
-@@ -3655,6 +3848,13 @@ task_handle_t GL_EndRendering (qboolean use_tasks, qboolean swapchain)
+@@ -2100,6 +2301,13 @@ task_handle_t GL_EndRendering (qboolean use_tasks, qboolean swapchain)
  				-vulkan_globals.view_matrix[9],
  			},
  	};
@@ -392,7 +622,7 @@ index 737bf404..3a768a11 100644
  	task_handle_t end_rendering_task = INVALID_TASK_HANDLE;
  	if (use_tasks)
  		end_rendering_task = Task_AllocateAndAssignFunc ((task_func_t)GL_EndRenderingTask, &parms, sizeof (parms));
-@@ -5075,3 +5275,123 @@ void VID_FocusLost (void)
+@@ -3380,3 +3588,123 @@ void VID_FocusLost (void)
  		vid.restart_next_frame = true;
  	}
  }
@@ -516,162 +746,3 @@ index 737bf404..3a768a11 100644
 +		SDL_SetWindowSize (draw_context, w, h);
 +}
 +#endif
-diff --git a/Quake/in_sdl3.c b/Quake/in_sdl3.c
-index 193fb56d..11e4159d 100644
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
-@@ -156,12 +156,31 @@ void IN_SendKeyEvents (void)
- 			VID_FocusGained ();
- 			break;
- 		case SDL_EVENT_WINDOW_FOCUS_LOST:
-+#ifdef VKQ_VISIONOS
-+			// overlay 0010: entering stereoscopic 3D hides the 2D window, which fires
-+			// focus-lost — but the game keeps playing on the immersive panel, so keep
-+			// sound running and skip the focus bookkeeping.
-+			{
-+				extern int vkq_stereo3d_active;
-+				if (vkq_stereo3d_active)
-+					break;
-+			}
-+#endif
- 			S_BlockSound ();
- 			VID_FocusLost ();
- 			break;
- 		// data1/data2 are in pixels, matching vid.width/height, and this also
- 		// fires when only the display scale changes
- 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-+#ifdef VKQ_VISIONOS
-+			// overlay 0010: while the 3D render-size override is active the panel
-+			// resolution must not follow the (small, parked) 2D window.
-+			{
-+				extern int vkq_stereo3d_active, vkq_stereo3d_vidw;
-+				if (vkq_stereo3d_active && vkq_stereo3d_vidw > 0)
-+					break;
-+			}
-+#endif
- 			vid.width = event.window.data1;
- 			vid.height = event.window.data2;
- 			vid.restart_next_frame = true;
-diff --git a/Quake/main_sdl.c b/Quake/main_sdl.c
-index f604be33..04e282cb 100644
---- a/Quake/main_sdl.c
-+++ b/Quake/main_sdl.c
-@@ -24,7 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
- #include "quakedef.h"
- #include <stdio.h>
- 
--#ifdef USE_SDL3
-+#if defined(USE_SDL3) && !defined(VKQ_SWIFT_MAIN)
- // provides the WinMain shim; must be included in the file that defines main ()
- #include <SDL3/SDL_main.h>
- #endif
-@@ -93,7 +93,15 @@ void VKQ_iOS_EngineFrame (void)
- }
- #endif
- 
-+#ifdef VKQ_SWIFT_MAIN
-+// vkquake-ios overlay 0010 (visionOS): the app entry is a SwiftUI @main (required
-+// to declare the stereoscopic ImmersiveSpace), so SDL's UIApplicationMain wrapper
-+// is bypassed. The shell calls SDL_SetMainReady() and then this function directly
-+// once the SwiftUI window scene is connected.
-+int vkq_engine_main (int argc, char *argv[])
-+#else
- int main (int argc, char *argv[])
-+#endif
- {
- 	double time, oldtime, newtime;
- 
-diff --git a/Quake/r_passes.c b/Quake/r_passes.c
-index 12ae722c..40129171 100644
---- a/Quake/r_passes.c
-+++ b/Quake/r_passes.c
-@@ -507,6 +507,21 @@ void R_CreateFrameBuffers (const render_framebuffer_images_t *images)
- 	}
- }
- 
-+#ifdef VKQ_VISIONOS
-+// overlay 0010: the UI pass's render pass (current variant), so gl_vidsdl.c can
-+// build the stereo present-image framebuffers compatible with it.
-+VkRenderPass R_UIRenderPass (void)
-+{
-+	const main_render_pass_variant_t variant = R_UseMBOIT () ? MAIN_RENDER_PASS_MBOIT : R_UseWBOIT () ? MAIN_RENDER_PASS_OIT : MAIN_RENDER_PASS_STANDARD;
-+	const frame_desc_t				*frame = &current_layout.variants[variant];
-+	for (uint32_t pass = 0; pass < frame->pass_count; ++pass)
-+		if (frame->passes[pass].target == FRAME_TARGET_UI)
-+			return physical_passes[variant][pass].handles[MAIN_RENDER_PASS_STENCIL_CLEAR];
-+	Sys_Error ("R_UIRenderPass: no UI pass");
-+	return VK_NULL_HANDLE;
-+}
-+#endif
-+
- typedef struct screen_effect_constants_s
- {
- 	uint32_t clamp_size_x;
-@@ -778,12 +793,19 @@ uint32_t R_RecordFrame (
- 
- 	uint32_t submit_count = 0;
- 	bool	 recording_started = false;
-+#ifdef VKQ_VISIONOS
-+	// overlay 0010: the stereo present image stands in for the swapchain image.
-+	const VkFramebuffer ui_override = parms->ui_framebuffer_override;
-+	const bool			ui_target = swapchain_acquired || (ui_override != VK_NULL_HANDLE);
-+#else
-+	const bool ui_target = swapchain_acquired;
-+#endif
- 	for (uint32_t i = 0; i < frame->step_count; ++i)
- 	{
- 		const frame_step_t *step = &frame->steps[i];
- 		// The UI pass includes the swapchain attachment even without a postprocess draw.
- 		// Skip the entire pass and its readback unless we own an acquired image.
--		if (!swapchain_acquired && (step->type == FRAME_READBACK || frame->passes[step->pass].target == FRAME_TARGET_UI))
-+		if ((!swapchain_acquired && step->type == FRAME_READBACK) || (!ui_target && frame->passes[step->pass].target == FRAME_TARGET_UI))
- 			continue;
- 		if (step->type == FRAME_PREPARED_COMMANDS || !recording_started)
- 		{
-@@ -821,11 +843,17 @@ uint32_t R_RecordFrame (
- 					command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
- 					0, 0, NULL, 0, NULL, 1, &barrier);
- 			}
-+#ifdef VKQ_VISIONOS
-+			const VkFramebuffer framebuffer = (ui && ui_override != VK_NULL_HANDLE) ? ui_override : physical->framebuffers[image];
-+			assert ((ui && ui_override != VK_NULL_HANDLE) || image < physical->framebuffer_count);
-+#else
-+			const VkFramebuffer framebuffer = physical->framebuffers[image];
- 			assert (image < physical->framebuffer_count);
-+#endif
- 			const VkRenderPassBeginInfo begin = {
- 				.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
- 				.renderPass = physical->handles[ui || Sky_NeedStencil () ? MAIN_RENDER_PASS_STENCIL_CLEAR : MAIN_RENDER_PASS_NO_STENCIL],
--				.framebuffer = physical->framebuffers[image],
-+				.framebuffer = framebuffer,
- 				.renderArea = {{0, 0}, {ui ? parms->vid_width : parms->render_width, ui ? parms->vid_height : parms->render_height}},
- 				.clearValueCount = ui ? 0 : physical->attachment_count,
- 				.pClearValues = clear_values,
-diff --git a/Quake/r_passes.h b/Quake/r_passes.h
-index 1a39ee92..98ef7a0c 100644
---- a/Quake/r_passes.h
-+++ b/Quake/r_passes.h
-@@ -68,6 +68,13 @@ typedef struct end_rendering_parms_s
- 	bool		 menu		   : 1;
- 	bool		 ray_debug	   : 1;
- 	uint32_t	 vid_height	   : 20;
-+#ifdef VKQ_VISIONOS
-+	uint32_t	 stereo3d	   : 1; // overlay 0010: route GUI+postprocess to the present image
-+	uint32_t	 stereo3d_eye  : 2; // eye this frame rendered (latched for the compositor)
-+	// overlay 0010: when set, the UI pass renders into this framebuffer (the stereo
-+	// present image) instead of a swapchain framebuffer, with or without an acquire.
-+	VkFramebuffer ui_framebuffer_override;
-+#endif
- 	uint32_t	 render_width;
- 	uint32_t	 render_height;
- 	float		 time;
-@@ -96,6 +103,9 @@ typedef struct
- 
- void	 R_CreateFrameBuffers (const render_framebuffer_images_t *images);
- void	 R_DestroyFrameBuffers (void);
-+#ifdef VKQ_VISIONOS
-+VkRenderPass R_UIRenderPass (void); // overlay 0010: current variant's UI pass, for offscreen UI framebuffers
-+#endif
- uint32_t R_RecordFrame (
- 	end_rendering_parms_t *parms, bool swapchain_acquired, uint32_t swapchain_index, VkCommandBuffer *submit_buffers, uint32_t submit_capacity,
- 	void (*record_readback) (void *), void *readback_data);

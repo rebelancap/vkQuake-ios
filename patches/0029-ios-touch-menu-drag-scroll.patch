@@ -31,10 +31,10 @@ simulator, so driving the real handler from the console is the only way to test
 the gesture without a thumb on glass. vkq_slist_fake fills the host cache with a
 deterministic scrollable list for the same reason.
 
-diff --git a/Quake/in_sdl3.c b/Quake/in_sdl3.c
-index 9c9778e5..90124aac 100644
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 82783fec..7a757f77 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
 @@ -28,14 +28,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  
  extern cvar_t in_debugkeys;
@@ -75,11 +75,11 @@ index 9c9778e5..90124aac 100644
  			break;
  #endif
  
-diff --git a/Quake/menu.c b/Quake/menu.c
-index 5387ee1b..8224371b 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -184,6 +184,45 @@ static void M_BeginPreview (int row, preview_kind_t kind)
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index 206d429c..26431c4b 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -180,6 +180,45 @@ static void M_BeginPreview (int row, preview_kind_t kind)
  }
  
  cvar_t ui_mouse = {"ui_mouse", "1", CVAR_ARCHIVE};
@@ -123,9 +123,9 @@ index 5387ee1b..8224371b 100644
 +static qboolean vkq_touch_dragging;		  // ... and it has travelled past the slop
 +#endif
  
- void		M_ConfigureNetSubsystem (void);
- static void M_SetSkillMenuMap (const char *name);
-@@ -310,10 +349,15 @@ float M_GetScale ()
+ void M_ConfigureNetSubsystem (void);
+ 
+@@ -323,10 +362,15 @@ float M_GetScale ()
  M_PixelToMenuCanvasCoord
  ================
  */
@@ -143,7 +143,7 @@ index 5387ee1b..8224371b 100644
  	*x = (*x - (glwidth - 320 * s) / 2) / s;
  	*y = (*y - (glheight - 200 * s) / 2) / s;
  }
-@@ -559,6 +603,13 @@ static void M_DrawScrollbar (cb_context_t *cbx, int x, int y, float value, float
+@@ -632,6 +676,13 @@ void M_DrawScrollbar (cb_context_t *cbx, int x, int y, float value, float size)
  	scrollbar_x = x;
  	scrollbar_y = y - 8;
  	scrollbar_size = (size + 2) * CHARACTER_SIZE;
@@ -157,7 +157,7 @@ index 5387ee1b..8224371b 100644
  	value = CLAMP (0.0f, value, 1.0f);
  	Draw_Character (cbx, x, y - CHARACTER_SIZE, 128 + 256);
  	for (int i = 0; i < size; i++)
-@@ -733,6 +784,18 @@ M_Mouse_UpdateListCursor
+@@ -873,6 +924,18 @@ M_Mouse_UpdateListCursor
  */
  static void M_Mouse_UpdateListCursor (int *cursor, int left, int right, int top, int item_height, int num_items, int scroll_offset)
  {
@@ -175,8 +175,8 @@ index 5387ee1b..8224371b 100644
 +#endif
  	if (!scrollbar_grab && !slider_grab && num_items > 0 && M_Mouse_InRect (left, right, top, top + item_height * num_items))
  	{
- 		m_mouse_hover_state = m_state;
-@@ -5591,6 +5654,210 @@ void M_CheckMods (void)
+ 		int row = scroll_offset + CLAMP (0, (m_mouse_y - top) / item_height, num_items - 1);
+@@ -4996,6 +5059,214 @@ void M_CheckMods (void)
  	m_skill_usegfx = M_CheckCustomGfx ("gfx/skillmenu.lmp", "gfx/sp_menu.lmp", 14856, sp_hashes, countof (sp_hashes));
  	m_skill_usecustomtitle = M_CheckCustomGfx ("gfx/p_skill.lmp", "gfx/ttl_sgl.lmp", 6728, sgl_hashes, countof (sgl_hashes));
  }
@@ -236,7 +236,9 @@ index 5387ee1b..8224371b 100644
 +{
 +	const float s = M_MenuCanvasScale ();
 +	const float slop = VKQ_TOUCH_SLOP_MENU * s;		 // ~12 pt of glass
-+	const float row = (float)CHARACTER_SIZE * s;	 // one list row, in pixels
++	// One wheel step's worth of travel, in pixels: one list row, except in the Mods
++	// menu, whose own wheel handler scrolls three rows per step (M_Mods_Key).
++	const float row = (float)CHARACTER_SIZE * s * (m_state == m_mods ? 3.0f : 1.0f);
 +
 +	if (phase == 0)
 +	{
@@ -375,9 +377,11 @@ index 5387ee1b..8224371b 100644
 +static void M_MenuInfo_f (void)
 +{
 +	float s = M_MenuCanvasScale ();
++	int	  mods_scroll, mods_cursor, mods_count;
++	M_Mods_TouchInfo (&mods_scroll, &mods_cursor, &mods_count);
 +	Con_Printf (
 +		"menuinfo: state=%d cursor=(%d,%d) slist=(first %d cursor %d of %d) mods=(first %d cursor %d of %d)\n", (int)m_state, m_mouse_x, m_mouse_y,
-+		slist_first, slist_cursor, (int)hostCacheCount, first_mod, mods_cursor, num_mods);
++		slist_first, slist_cursor, (int)hostCacheCount, mods_scroll, mods_cursor, mods_count);
 +	Con_Printf (
 +		"menuinfo: list rect=%s(%d..%d, %d..%d) scrollbar=(x %d y %d size %d) canvas: scale %.2f origin (%.0f,%.0f) drawable %dx%d\n",
 +		list_hit_valid ? "" : "INVALID ", list_hit_left, list_hit_right, list_hit_top, list_hit_bottom, touch_bar_x, touch_bar_y, touch_bar_size, s,
@@ -387,7 +391,7 @@ index 5387ee1b..8224371b 100644
  
  //=============================================================================
  /* Credits menu -- used by the 2021 re-release */
-@@ -5612,6 +5879,16 @@ void M_Init (void)
+@@ -5018,6 +5289,16 @@ void M_Init (void)
  #ifdef VKQ_IOS
  	Cmd_AddCommand ("vkq_quicksave", VKQ_QuickSave_f);
  	Cmd_AddCommand ("vkq_quickload", VKQ_QuickLoad_f);
@@ -404,7 +408,7 @@ index 5387ee1b..8224371b 100644
  #endif
  	Cmd_AddCommand ("menu_multiplayer", M_Menu_MultiPlayer_f);
  	Cmd_AddCommand ("menu_setup", M_Menu_Setup_f);
-@@ -5655,7 +5932,6 @@ void M_UpdateMouse (void)
+@@ -5061,7 +5342,6 @@ void M_UpdateMouse (void)
  	// synthesis is unreliable here — SDL_GetMouseState freezes at the first tap's
  	// position (so every menu tap stuck on the first item, Single Player). Drive the
  	// menu straight from finger events (in_sdl3.c), already in drawable pixels.
@@ -412,7 +416,7 @@ index 5387ee1b..8224371b 100644
  	new_mouse_x = (int)vkq_menu_touch_x;
  	new_mouse_y = (int)vkq_menu_touch_y;
  #else
-@@ -5675,11 +5951,18 @@ void M_UpdateMouse (void)
+@@ -5081,11 +5361,18 @@ void M_UpdateMouse (void)
  	// A tap (finger up) sets a 2-frame pending click: the position was applied above
  	// and the menu draw updates the highlighted row this frame, so firing MOUSE1 a
  	// couple frames later lands the click on the row you touched, not a stale one.
@@ -434,7 +438,7 @@ index 5387ee1b..8224371b 100644
  	}
  #endif
  
-@@ -5716,6 +5999,13 @@ void M_Draw (cb_context_t *cbx)
+@@ -5122,6 +5409,13 @@ void M_Draw (cb_context_t *cbx)
  	m_mouse_hover_state = m_none;
  	m_mouse_hover_cursor = NULL;
  
@@ -448,11 +452,11 @@ index 5387ee1b..8224371b 100644
  	if (m_state == m_none || key_dest != key_menu)
  		return;
  
-diff --git a/Quake/menu.h b/Quake/menu.h
-index 90eaec8a..e1c91ba5 100644
---- a/Quake/menu.h
-+++ b/Quake/menu.h
-@@ -78,6 +78,11 @@ void	 M_ToggleMenu_f (void);
+diff --git a/Quake/menu/menu.h b/Quake/menu/menu.h
+index 2648c07f..af4580bc 100644
+--- a/Quake/menu/menu.h
++++ b/Quake/menu/menu.h
+@@ -79,6 +79,11 @@ void	 M_ToggleMenu_f (void);
  float	 M_GetScale ();
  void	 M_UpdateMouse ();
  void	 M_MenuChanged ();
@@ -462,12 +466,44 @@ index 90eaec8a..e1c91ba5 100644
 +void M_TouchEvent (float px, float py, int phase);
 +#endif
  
- void M_Menu_Main_f (void);
- void M_Menu_Options_f (void);
-diff --git a/Quake/net_main.c b/Quake/net_main.c
-index 0bbbe21e..1256c3e6 100644
---- a/Quake/net_main.c
-+++ b/Quake/net_main.c
+ void M_Menu_SinglePlayer_f (void);
+ void M_ReturnToBaseGameOnQuit (void);
+diff --git a/Quake/menu/mods.c b/Quake/menu/mods.c
+index 4003c03c..d88d4c46 100644
+--- a/Quake/menu/mods.c
++++ b/Quake/menu/mods.c
+@@ -620,3 +620,14 @@ qboolean M_Mods_TextEntry (void)
+ {
+ 	return !modsmenu.details;
+ }
++
++#ifdef VKQ_IOS
++// vkquake-ios overlay 0029: the Mods list state for vkq_menuinfo (menu.c), which
++// a screenshot cannot show. The list itself is static to this file since 1.38.0.
++void M_Mods_TouchInfo (int *scroll, int *cursor, int *count)
++{
++	*scroll = modsmenu.scroll;
++	*cursor = modsmenu.cursor;
++	*count = (int)VEC_SIZE (modsmenu.items);
++}
++#endif
+diff --git a/Quake/menu/mods.h b/Quake/menu/mods.h
+index 6d3f1d67..1de85bad 100644
+--- a/Quake/menu/mods.h
++++ b/Quake/menu/mods.h
+@@ -34,5 +34,8 @@ void	 M_Mods_Char (int key);
+ qboolean M_Mods_TextEntry (void);
+ void	 M_ModDownload_Draw (cb_context_t *cbx);
+ void	 M_ModDownload_Key (int key);
++#ifdef VKQ_IOS
++void M_Mods_TouchInfo (int *scroll, int *cursor, int *count); // vkquake-ios 0029: vkq_menuinfo
++#endif
+ 
+ #endif
+diff --git a/Quake/net/net.c b/Quake/net/net.c
+index c2bd3aa5..3582858d 100644
+--- a/Quake/net/net.c
++++ b/Quake/net/net.c
 @@ -433,6 +433,65 @@ const char *NET_SlistPrintServerName (size_t idx)
  	return hostcache[idx].cname;
  }

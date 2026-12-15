@@ -4,11 +4,13 @@
 
 repo=https://github.com/Novum/vkQuake
 branch=master
-commit=749b4fd43fe8b8554b34163dc9469c4a08a4def1
-date=2026-10-03
-note=Release tag 1.37.0 ("Free cached sky textures before model cleanup"). No git submodules.
-#      Meson build system. 1.37.0 moved frame recording into r_passes.c (unified render
-#      passes), so the visionOS stereo/VR overlay (0010/0018) now routes its offscreen
-#      present image through R_RecordFrame (end_rendering_parms_t.ui_framebuffer_override).
-#      Upstream f8cef54b (quicksave row in the Load menu) superseded the Load-menu half of
-#      0013; only the iOS quick save/load chrome commands survive. See DECISIONS.md "upstream 1.37.0 pin bump".
+commit=34ae0e8f848ee82df0e688cf78f760fb53c32e67
+date=2026-12-14
+note=Release tag 1.38.0 ("Bump version to 1.38.0"). No git submodules. Meson build system;
+#      macOS now needs libcurl (brew curl) for the new mod browser (content/addons.c, which
+#      iOS replaces with overlay 0041's NSURLSession backend). 1.38.0 reorganised the tree
+#      into Quake/<subsystem>/*.c (985e6608): the device builds derive their sources from
+#      the oracle's compile_commands.json (scripts/engine-sources.sh), and the visionOS
+#      stereo present images moved next to render targets/swapchain (targets.c,
+#      swapchain.c accessors). Upstream 35c98b09 (late brush precaches) superseded 0033's
+#      FTE late-precache workaround. See DECISIONS.md "upstream 1.38.0 pin bump".

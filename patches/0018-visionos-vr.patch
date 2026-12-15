@@ -1,8 +1,8 @@
-diff --git a/Quake/cl_main.c b/Quake/cl_main.c
-index 945c3178..38a44311 100644
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
-@@ -1041,6 +1041,18 @@ void CL_AccumulateCmd (void)
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index 2df70b7f..53371e91 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
+@@ -1057,6 +1057,18 @@ void CL_AccumulateCmd (void)
  		IN_Move (&cl.pendingcmd);
  	}
  
@@ -21,11 +21,42 @@ index 945c3178..38a44311 100644
  	cl.pendingcmd.seconds = cl.mtime[0] - cl.pendingcmd.servertime;
  }
  
-diff --git a/Quake/gl_rmain.c b/Quake/gl_rmain.c
-index e412f585..5ef2309c 100644
---- a/Quake/gl_rmain.c
-+++ b/Quake/gl_rmain.c
-@@ -293,6 +293,66 @@ void R_SetFrustum (float fovx, float fovy)
+diff --git a/Quake/renderer/passes.c b/Quake/renderer/passes.c
+index 5887bc4e..375a8956 100644
+--- a/Quake/renderer/passes.c
++++ b/Quake/renderer/passes.c
+@@ -912,7 +912,14 @@ static void R_CreateScenePasses (main_render_pass_variant_t variant)
+ 	attachment_descriptions[1].samples = vulkan_globals.sample_count;
+ 	attachment_descriptions[1].format = vulkan_globals.depth_format;
+ 	attachment_descriptions[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
++#ifdef VKQ_VISIONOS
++	// overlay 0018 (VR, charter A5): DONT_CARE lets a tile-based GPU throw
++	// the depth away at end-of-pass, so the per-eye depth snapshot would
++	// read garbage. Keep it resident on visionOS.
++	attachment_descriptions[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
++#else
+ 	attachment_descriptions[1].storeOp = use_oit ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
++#endif
+ 	attachment_descriptions[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+ 	attachment_descriptions[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+ 
+diff --git a/Quake/renderer/passes.h b/Quake/renderer/passes.h
+index 98ef7a0c..398804d4 100644
+--- a/Quake/renderer/passes.h
++++ b/Quake/renderer/passes.h
+@@ -71,6 +71,7 @@ typedef struct end_rendering_parms_s
+ #ifdef VKQ_VISIONOS
+ 	uint32_t	 stereo3d	   : 1; // overlay 0010: route GUI+postprocess to the present image
+ 	uint32_t	 stereo3d_eye  : 2; // eye this frame rendered (latched for the compositor)
++	uint32_t	 vr			   : 1; // overlay 0018: this frame is a VR world eye (snapshot depth)
+ 	// overlay 0010: when set, the UI pass renders into this framebuffer (the stereo
+ 	// present image) instead of a swapchain framebuffer, with or without an acquire.
+ 	VkFramebuffer ui_framebuffer_override;
+diff --git a/Quake/renderer/render.c b/Quake/renderer/render.c
+index 6a3fce05..964418db 100644
+--- a/Quake/renderer/render.c
++++ b/Quake/renderer/render.c
+@@ -294,6 +294,66 @@ void R_SetFrustum (float fovx, float fovy)
  	}
  }
  
@@ -92,7 +123,7 @@ index e412f585..5ef2309c 100644
  /*
  =============
  GL_FrustumMatrix
-@@ -360,7 +420,20 @@ static void R_SetupMatrices ()
+@@ -361,7 +421,20 @@ static void R_SetupMatrices ()
  	{
  		extern int	 vkq_stereo3d_active, vkq_stereo3d_eye;
  		extern float vkq_stereo3d_sep, vkq_stereo3d_conv;
@@ -114,7 +145,7 @@ index e412f585..5ef2309c 100644
  		{
  			const float e = (vkq_stereo3d_eye == 2 ? 1.0f : -1.0f) * 0.5f * vkq_stereo3d_sep;
  			vulkan_globals.view_matrix[3 * 4 + 0] -= e;
-@@ -456,7 +529,23 @@ static void R_SetupViewBeforeMark (void *unused)
+@@ -457,7 +530,23 @@ static void R_SetupViewBeforeMark (void *unused)
  	}
  	// johnfitz
  
@@ -138,13 +169,13 @@ index e412f585..5ef2309c 100644
  	R_SetupMatrices ();
  	R_PrepareDebugEntityInfo ();
  
-diff --git a/Quake/gl_screen.c b/Quake/gl_screen.c
-index 5784b39d..84516724 100644
---- a/Quake/gl_screen.c
-+++ b/Quake/gl_screen.c
-@@ -154,6 +154,26 @@ SDL_Mutex	  *draw_qcvm_mutex;
- 
- void SCR_ScreenShot_f (void);
+diff --git a/Quake/renderer/screen.c b/Quake/renderer/screen.c
+index d94d72ee..b693e762 100644
+--- a/Quake/renderer/screen.c
++++ b/Quake/renderer/screen.c
+@@ -156,6 +156,26 @@ qboolean	   in_update_screen;
+ extern jmp_buf screen_error;
+ SDL_Mutex	  *draw_qcvm_mutex;
  
 +#ifdef VKQ_VISIONOS
 +// overlay 0018 R1.1 — why this VR frame is on the panel instead of in the eyes.
@@ -169,7 +200,7 @@ index 5784b39d..84516724 100644
  /*
  ===============================================================================
  
-@@ -2190,6 +2210,43 @@ void SCR_DrawWeaponWheel (cb_context_t *cbx)
+@@ -2195,6 +2215,43 @@ void SCR_DrawWeaponWheel (cb_context_t *cbx)
  }
  #endif // VKQ_IOS
  
@@ -213,7 +244,7 @@ index 5784b39d..84516724 100644
  /*
  ==================
  SCR_DrawGUI
-@@ -2207,6 +2264,21 @@ static void SCR_DrawGUI (void *unused)
+@@ -2212,6 +2269,21 @@ static void SCR_DrawGUI (void *unused)
  	R_BeginDebugUtilsLabel (cbx, "2D");
  	SCR_TileClear (cbx);
  
@@ -235,7 +266,7 @@ index 5784b39d..84516724 100644
  	const qboolean cscqhud = (scr_style.value < 1.0f) && cl.qcvm.extfuncs.CSQC_DrawHud;
  
  	if (cscqhud && setjmp (screen_error))
-@@ -2258,6 +2330,11 @@ static void SCR_DrawGUI (void *unused)
+@@ -2263,6 +2335,11 @@ static void SCR_DrawGUI (void *unused)
  		M_Draw (cbx);
  	}
  
@@ -247,7 +278,7 @@ index 5784b39d..84516724 100644
  	SDL_UnlockMutex (draw_qcvm_mutex);
  	R_EndDebugUtilsLabel (cbx);
  }
-@@ -2310,9 +2387,141 @@ static void SCR_UpdateScreenOnce (qboolean use_tasks);
+@@ -2315,9 +2392,141 @@ static void SCR_UpdateScreenOnce (qboolean use_tasks);
  // disparity, which shows as judder while moving. The eye global is set
  // synchronously between renders: the tasks path joins draw_done inside each
  // render, so frame N's matrices are computed before eye N+1 is selected.
@@ -389,11 +420,54 @@ index 5784b39d..84516724 100644
  	if (vkq_stereo3d_active && vkq_stereo3d_both)
  	{
  		vkq_stereo3d_eye = 1;
-diff --git a/Quake/gl_vidsdl.c b/Quake/gl_vidsdl.c
-index 3a768a11..5fd03cb7 100644
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -181,6 +181,15 @@ static vulkan_memory_t vkq_stereo_present_memory[2];
+diff --git a/Quake/renderer/targets.c b/Quake/renderer/targets.c
+index 24fa5dd5..7a12b938 100644
+--- a/Quake/renderer/targets.c
++++ b/Quake/renderer/targets.c
+@@ -79,6 +79,12 @@ static void GL_CreateDepthBuffer (void)
+ 	image_create_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+ 	if (r_ssao.value > 0)
+ 		image_create_info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
++#ifdef VKQ_VISIONOS
++	// overlay 0018 (VR, charter A5): the compositor reprojects on DEPTH, so each
++	// eye's scene depth is snapshotted into a shader-readable per-eye image after
++	// its render (below). That snapshot is a transfer read of this buffer.
++	image_create_info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++#endif
+ 
+ 	assert (depth_buffer == VK_NULL_HANDLE);
+ 	err = vkCreateImage (vulkan_globals.device, &image_create_info, NULL, &depth_buffer);
+@@ -896,6 +902,13 @@ VkImageView R_UIColorTargetView (void)
+ 	return ui_color_buffer_view ? ui_color_buffer_view : color_buffers_view[0];
+ }
+ 
++// vkquake-ios overlay 0018: the scene depth image, for the per-eye VR depth
++// snapshot recorded in video_sdl.c's GL_EndRenderingTask.
++VkImage R_DepthTargetImage (void)
++{
++	return depth_buffer;
++}
++
+ #endif
+ void R_CreateRenderTargets (VkPhysicalDevice physical_device, uint32_t image_count, const VkImageView *swapchain_views)
+ {
+diff --git a/Quake/renderer/targets.h b/Quake/renderer/targets.h
+index a46af8d7..55364795 100644
+--- a/Quake/renderer/targets.h
++++ b/Quake/renderer/targets.h
+@@ -32,6 +32,7 @@ void R_DestroyRenderTargets (void);
+ void R_UpdateRenderTargetDescriptors (VkBuffer palette_octree_buffer, VkBufferView palette_buffer_view);
+ #ifdef VKQ_VISIONOS
+ VkImageView R_UIColorTargetView (void); // vkquake-ios overlay 0010
++VkImage		R_DepthTargetImage (void);	// vkquake-ios overlay 0018
+ #endif
+ 
+ #endif
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index 43c8c8f0..1ca0be0f 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -168,6 +168,15 @@ static vulkan_memory_t vkq_stereo_present_memory[2];
  static VkImageView	   vkq_stereo_present_view[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
  static VkFramebuffer   vkq_stereo_present_fb[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
  static int			   vkq_stereo_present_w = 0, vkq_stereo_present_h = 0; // actual image extent
@@ -407,22 +481,9 @@ index 3a768a11..5fd03cb7 100644
 +static vulkan_memory_t vkq_vr_depth_memory[2];
 +static int			   vkq_vr_depth_ready[2] = {0, 0};
  #endif
- static vulkan_memory_t	oit_accum_buffer_memory;
- static vulkan_memory_t	oit_reveal_buffer_memory;
-@@ -1736,6 +1745,12 @@ static void GL_CreateDepthBuffer (void)
- 	image_create_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
- 	if (r_ssao.value > 0)
- 		image_create_info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-+#ifdef VKQ_VISIONOS
-+	// overlay 0018 (VR, charter A5): the compositor reprojects on DEPTH, so each
-+	// eye's scene depth is snapshotted into a shader-readable per-eye image after
-+	// its render (below). That snapshot is a transfer read of this buffer.
-+	image_create_info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-+#endif
  
- 	assert (depth_buffer == VK_NULL_HANDLE);
- 	err = vkCreateImage (vulkan_globals.device, &image_create_info, NULL, &depth_buffer);
-@@ -2959,6 +2974,49 @@ static void GL_CreateFrameBuffers (void)
+ static PFN_vkGetInstanceProcAddr				fpGetInstanceProcAddr;
+@@ -1763,6 +1772,49 @@ static void GL_CreateStereoPresentTargets (void)
  
  		vkq_stereo_present_w = (int)vid.width;
  		vkq_stereo_present_h = (int)vid.height;
@@ -472,7 +533,7 @@ index 3a768a11..5fd03cb7 100644
  	}
  #endif
  }
-@@ -3133,6 +3191,19 @@ static void GL_DestroyRenderResources (void)
+@@ -1801,6 +1853,19 @@ static void GL_DestroyStereoPresentTargets (void)
  		vkDestroyImage (vulkan_globals.device, stereo_image, NULL);
  		R_FreeVulkanMemory (&vkq_stereo_present_memory[vkq_eye_i], &num_vulkan_misc_allocations);
  	}
@@ -490,11 +551,11 @@ index 3a768a11..5fd03cb7 100644
 +		R_FreeVulkanMemory (&vkq_vr_depth_memory[vkq_eye_i], &num_vulkan_misc_allocations);
 +	}
  #endif
+ }
  
- 	for (int i = 0; i < DOUBLE_BUFFERED; ++i)
-@@ -3692,6 +3763,71 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
- 	const uint32_t	 submit_count = R_RecordFrame (
- 		  parms, swapchain_acquired, current_swapchain_buffer, submit_cbs, countof (submit_cbs), take_screenshot ? GL_RecordFrameReadback : NULL, &readback);
+@@ -2189,6 +2254,74 @@ static void GL_EndRenderingTask (end_rendering_parms_t *parms)
+ 	VkCommandBuffer		  submit_cbs[PCBX_NUM];
+ 	const uint32_t submit_count = R_RecordFrame (parms, swapchain_acquired, frame.index, submit_cbs, countof (submit_cbs), R_RecordScreenshot, &readback);
  
 +#ifdef VKQ_VISIONOS
 +	// overlay 0018 (VR, charter A5): snapshot THIS eye's scene depth so the
@@ -508,7 +569,9 @@ index 3a768a11..5fd03cb7 100644
 +	// matches numerically (charter A3, confirmed against the drawable contract).
 +	// Since 1.37.0 the depth buffer is RENDER-sized (r_width/r_height); the
 +	// snapshot is present-sized, so it only runs at native render resolution.
-+	if (parms->vr && vkq_stereo_present && vkq_vr_depth_image[vkq_stereo_eye_idx] != VK_NULL_HANDLE && depth_buffer != VK_NULL_HANDLE &&
++	// Since 1.38.0 the depth buffer is owned by targets.c (R_DepthTargetImage).
++	const VkImage vkq_depth_buffer = R_DepthTargetImage ();
++	if (parms->vr && vkq_stereo_present && vkq_vr_depth_image[vkq_stereo_eye_idx] != VK_NULL_HANDLE && vkq_depth_buffer != VK_NULL_HANDLE &&
 +		vulkan_globals.sample_count == VK_SAMPLE_COUNT_1_BIT && parms->render_width == parms->vid_width && parms->render_height == parms->vid_height)
 +	{
 +		const VkImageAspectFlags vkq_depth_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -520,7 +583,7 @@ index 3a768a11..5fd03cb7 100644
 +		vkq_depth_barrier[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 +		vkq_depth_barrier[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 +		vkq_depth_barrier[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-+		vkq_depth_barrier[0].image = depth_buffer;
++		vkq_depth_barrier[0].image = vkq_depth_buffer;
 +		vkq_depth_barrier[0].subresourceRange.aspectMask = vkq_depth_aspect;
 +		vkq_depth_barrier[0].subresourceRange.levelCount = 1;
 +		vkq_depth_barrier[0].subresourceRange.layerCount = 1;
@@ -543,7 +606,7 @@ index 3a768a11..5fd03cb7 100644
 +		vkq_depth_copy.extent.height = vid.height;
 +		vkq_depth_copy.extent.depth = 1;
 +		vkCmdCopyImage (
-+			render_passes_cb, depth_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vkq_vr_depth_image[vkq_stereo_eye_idx],
++			render_passes_cb, vkq_depth_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vkq_vr_depth_image[vkq_stereo_eye_idx],
 +			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vkq_depth_copy);
 +
 +		vkq_depth_barrier[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -561,10 +624,11 @@ index 3a768a11..5fd03cb7 100644
 +	}
 +#endif
 +
++
  	if (frame_timing_enabled && (timestamp_query_pool != VK_NULL_HANDLE))
  	{
  		vkCmdWriteTimestamp (render_passes_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamp_query_pool, (cb_index * 2) + 1);
-@@ -3854,6 +3990,12 @@ task_handle_t GL_EndRendering (qboolean use_tasks, qboolean swapchain)
+@@ -2307,6 +2440,12 @@ task_handle_t GL_EndRendering (qboolean use_tasks, qboolean swapchain)
  	// actually rendered even if the shell has already advanced to the next eye.
  	parms.stereo3d = vkq_stereo3d_active ? 1u : 0u;
  	parms.stereo3d_eye = (uint32_t)(vkq_stereo3d_eye & 3);
@@ -577,7 +641,7 @@ index 3a768a11..5fd03cb7 100644
  #endif
  	task_handle_t end_rendering_task = INVALID_TASK_HANDLE;
  	if (use_tasks)
-@@ -5394,4 +5536,281 @@ void VKQ_SetWindowSize (int w, int h)
+@@ -3707,4 +3846,281 @@ void VKQ_SetWindowSize (int w, int h)
  	if (w >= 320 && h >= 240)
  		SDL_SetWindowSize (draw_context, w, h);
  }
@@ -859,34 +923,3 @@ index 3a768a11..5fd03cb7 100644
 +	last_sent = cl.viewangles[YAW];
 +}
  #endif
-diff --git a/Quake/r_passes.c b/Quake/r_passes.c
-index 40129171..5ccb3750 100644
---- a/Quake/r_passes.c
-+++ b/Quake/r_passes.c
-@@ -911,7 +911,14 @@ static void R_CreateScenePasses (main_render_pass_variant_t variant)
- 	attachment_descriptions[1].samples = vulkan_globals.sample_count;
- 	attachment_descriptions[1].format = vulkan_globals.depth_format;
- 	attachment_descriptions[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-+#ifdef VKQ_VISIONOS
-+	// overlay 0018 (VR, charter A5): DONT_CARE lets a tile-based GPU throw
-+	// the depth away at end-of-pass, so the per-eye depth snapshot would
-+	// read garbage. Keep it resident on visionOS.
-+	attachment_descriptions[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-+#else
- 	attachment_descriptions[1].storeOp = use_oit ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
-+#endif
- 	attachment_descriptions[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
- 	attachment_descriptions[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
- 
-diff --git a/Quake/r_passes.h b/Quake/r_passes.h
-index 98ef7a0c..398804d4 100644
---- a/Quake/r_passes.h
-+++ b/Quake/r_passes.h
-@@ -71,6 +71,7 @@ typedef struct end_rendering_parms_s
- #ifdef VKQ_VISIONOS
- 	uint32_t	 stereo3d	   : 1; // overlay 0010: route GUI+postprocess to the present image
- 	uint32_t	 stereo3d_eye  : 2; // eye this frame rendered (latched for the compositor)
-+	uint32_t	 vr			   : 1; // overlay 0018: this frame is a VR world eye (snapshot depth)
- 	// overlay 0010: when set, the UI pass renders into this framebuffer (the stereo
- 	// present image) instead of a swapchain framebuffer, with or without an acquire.
- 	VkFramebuffer ui_framebuffer_override;

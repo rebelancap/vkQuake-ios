@@ -1,7 +1,7 @@
-diff --git a/Quake/in_sdl3.c b/Quake/in_sdl3.c
-index 1f0310ea..193fb56d 100644
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 5834b583..26a817fe 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
 @@ -28,6 +28,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  
  extern cvar_t in_debugkeys;
@@ -40,11 +40,11 @@ index 1f0310ea..193fb56d 100644
  		case SDL_EVENT_GAMEPAD_ADDED:
  			if (joy_active_instaceid == 0)
  			{
-diff --git a/Quake/menu.c b/Quake/menu.c
-index ae4552d0..43b3f9e9 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -5455,7 +5455,17 @@ void M_UpdateMouse (void)
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index f1b37924..02cf4b8a 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -4861,7 +4861,17 @@ void M_UpdateMouse (void)
  		return;
  	}
  
@@ -62,7 +62,7 @@ index ae4552d0..43b3f9e9 100644
  
  	m_mouse_moved = !menu_changed && ((m_mouse_x_pixels != new_mouse_x) || (m_mouse_y_pixels != new_mouse_y));
  	m_mouse_x_pixels = new_mouse_x;
-@@ -5466,6 +5476,18 @@ void M_UpdateMouse (void)
+@@ -4872,6 +4882,18 @@ void M_UpdateMouse (void)
  	m_mouse_y = new_mouse_y;
  	M_PixelToMenuCanvasCoord (&m_mouse_x, &m_mouse_y);
  

@@ -1,104 +1,8 @@
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
-@@ -202,6 +202,12 @@
- 	cl.worldmodel = NULL;
- 	cl.sendprespawn = false;
- 	SCR_CenterPrintClear ();
-+#ifdef VKQ_IOS
-+	// overlay 0038: a map/mod consent prompt the player walked away from must not
-+	// outlive the connection it was for (it blocked every later download with
-+	// "a download is already in progress"). A prompt still on screen is kept.
-+	CL_ContentDownload_DropUnattended ();
-+#endif
- }
- 
- void CL_Disconnect_f (void)
-@@ -974,6 +980,62 @@
- 			return i;
- 	}
- 	return 0;
-+}
-+
-+/*
-+===============
-+CL_SignonWatchdog
-+
-+vkquake-ios overlay 0038 (issue #8). A join that stalls between signon stages
-+(the server keeps sending nops, so net_messagetimeout's 300 s never trips) sat
-+on the loading plaque with nothing drawn and no way out. After 20 s with no
-+signon progress, give up cleanly: plaque down, back to the join screen.
-+
-+Idle time accumulates only from ordinary frames: a step longer than 1 s (the
-+synchronous map load inside CL_ParseServerInfo, a hitch, the app in the
-+background) is not counted, so a long but legitimate load can never fire it.
-+===============
-+*/
-+#define SIGNON_WATCHDOG_SECONDS 20.0
-+static void CL_SignonWatchdog (void)
-+{
-+	static int	  last_key = -1;
-+	static double idle, last_time;
-+	double		  now = Sys_DoubleTime ();
-+	double		  dt = now - last_time;
-+	int			  key;
-+
-+	last_time = now;
-+	if (cls.state != ca_connected || cls.demoplayback || cls.signon >= SIGNONS || sv.active)
-+	{
-+		last_key = -1;
-+		return;
-+	}
-+	key = cls.signon * 2 + (cl.worldmodel ? 1 : 0);
-+	if (key != last_key)
-+	{
-+		last_key = key;
-+		idle = 0;
-+		return;
-+	}
-+	if (dt > 0 && dt < 1.0)
-+		idle += dt;
-+	if (idle < SIGNON_WATCHDOG_SECONDS)
-+		return;
-+	last_key = -1;
-+	{
-+		extern enum m_state_e m_return_state;
-+		extern char			 m_return_reason[32];
-+		int					 stage = cls.signon;
-+		Con_Printf ("\nThe server stopped answering while joining (signon %d, %.0f s). Giving up.\n", stage, SIGNON_WATCHDOG_SECONDS);
-+		q_snprintf (m_return_reason, sizeof (m_return_reason), "Join stalled (signon %d)", stage);
-+		key_dest = key_menu;
-+		m_state = (m_return_state == m_slist || m_return_state == m_lanconfig) ? m_return_state : m_main;
-+		IN_Deactivate (true);
-+		SCR_EndLoadingPlaque ();
-+		cls.demonum = -1; // never fall into the demo loop from a failed join
-+		Host_EndGame ("Join stalled at signon %d\n", stage);
-+	}
- }
- 
- /*
-@@ -1031,6 +1093,8 @@
- 		CL_ParseServerMessage ();
- 	} while (ret && cls.state == ca_connected);
- 
-+	CL_SignonWatchdog (); // vkquake-ios 0038
-+
- 	if (cl_shownet.value)
- 		Con_Printf ("\n");
- 
-@@ -1345,7 +1409,9 @@
- static void CL_ServerExtension_FullServerinfo_f (void)
- {
- 	const char *newserverinfo = Cmd_Argv (1);
--	memcpy (cl.serverinfo, newserverinfo, sizeof (cl.serverinfo)); // just replace it
-+	// vkquake-ios 0038: argv slots are 1024 bytes and serverinfo is 8192, so the
-+	// memcpy read ~7 KB past the argument. Copy the string, not the buffer.
-+	q_strlcpy (cl.serverinfo, newserverinfo, sizeof (cl.serverinfo)); // just replace it
- }
- static void CL_ServerExtension_ServerinfoUpdate_f (void)
- {
---- a/Quake/cl_mapdl.c
-+++ b/Quake/cl_mapdl.c
-@@ -185,6 +185,21 @@
+diff --git a/Quake/client/cl_mapdl.c b/Quake/client/cl_mapdl.c
+index 8d5fbc26..3eb2874d 100644
+--- a/Quake/client/cl_mapdl.c
++++ b/Quake/client/cl_mapdl.c
+@@ -185,6 +185,21 @@ static void mdl_remember (const char *map)
  		q_strlcpy (mdl_tried[mdl_tried_count++], map, sizeof (mdl_tried[0]));
  }
  
@@ -120,7 +24,7 @@
  // ---------------------------------------------------------------------------
  // small helpers
  // ---------------------------------------------------------------------------
-@@ -335,18 +350,37 @@
+@@ -335,18 +350,37 @@ static void mdl_tmp_path (char *out, size_t len, const char *leaf)
  // ---------------------------------------------------------------------------
  // install
  // ---------------------------------------------------------------------------
@@ -161,7 +65,7 @@
  	// NEVER overwrite. If the file is there, the precache check that started this
  	// found something else missing, or the player installed it in the meantime;
  	// either way clobbering their copy is not ours to do.
-@@ -419,7 +453,7 @@
+@@ -419,7 +453,7 @@ static qboolean mdl_install_pkg (const char *zip, const char *map, const char *e
  	if (dir[0])
  		q_snprintf (root, sizeof (root), "%s/%s", com_basedir, dir);
  	else
@@ -170,7 +74,7 @@
  	Sys_mkdir (root);
  
  	n = COM_UnzipToDir (zip, root, com_basedir, err, sizeof (err));
-@@ -448,9 +482,13 @@
+@@ -448,9 +482,13 @@ static qboolean mdl_install_pkg (const char *zip, const char *map, const char *e
  		mdl_fail ("package did not contain %s.bsp", map);
  		return false;
  	}
@@ -187,7 +91,7 @@
  	if (Sys_FileType (dest) & FS_ENT_FILE)
  		return true; // already there — nothing to do, and nothing to overwrite
  	if (rename (found, dest) != 0)
-@@ -821,6 +859,7 @@
+@@ -821,6 +859,7 @@ qboolean CL_MapDownload_Begin (const char *modelname, const char *servergamedir,
  		Con_Printf ("mapdl: cl_mapdownload is 0 — not offering to download\n");
  		return false;
  	}
@@ -195,12 +99,10 @@
  	if (mdl.state != MDL_IDLE && mdl.state != MDL_FAILED)
  	{
  		Con_Printf ("mapdl: a download is already in progress\n");
-@@ -945,8 +984,45 @@
- 	Con_Printf ("mapdl: cancelled\n");
- 	memset (&mdl, 0, sizeof (mdl));
+@@ -947,6 +986,43 @@ void CL_MapDownload_Cancel (void)
  	mdl.state = MDL_IDLE;
-+}
-+
+ }
+ 
 +// ---------------------------------------------------------------------------
 +// overlay 0038 (issue #8): stale plans
 +// ---------------------------------------------------------------------------
@@ -220,8 +122,8 @@
 +{
 +	if (mdl.state == MDL_PROMPT && m_state != m_mapdl)
 +		mdl_abandon ("the prompt was left unanswered");
- }
- 
++}
++
 +// Host_Connect_f to a DIFFERENT server: the plan for the old one is stale. A
 +// running transfer would otherwise finish and issue its own `connect <old
 +// server>` over the player's new choice. mapdl's own rejoin (same target, or
@@ -241,9 +143,11 @@
  // ---------------------------------------------------------------------------
  // console commands. These exist for three reasons: the menu rows issue them (so
  // the menu holds no logic), a controller/keyboard user can bind them, and the
---- a/Quake/cl_moddl.c
-+++ b/Quake/cl_moddl.c
-@@ -177,6 +177,14 @@
+diff --git a/Quake/client/cl_moddl.c b/Quake/client/cl_moddl.c
+index cb3d28e9..04b56d74 100644
+--- a/Quake/client/cl_moddl.c
++++ b/Quake/client/cl_moddl.c
+@@ -177,6 +177,14 @@ static int	mod_tried_count;
  static char mod_switched[MOD_MAX_TRIED][256]; // targets we already switched game for
  static int	mod_switched_count;
  
@@ -258,7 +162,7 @@
  static qboolean mod_in_list (char list[][256], int n, const char *s)
  {
  	int i;
-@@ -186,6 +194,19 @@
+@@ -186,6 +194,19 @@ static qboolean mod_in_list (char list[][256], int n, const char *s)
  	return false;
  }
  
@@ -278,7 +182,7 @@
  static void mod_add_list (char list[][256], int *n, const char *s)
  {
  	if (*n < MOD_MAX_TRIED && !mod_in_list (list, *n, s))
-@@ -656,6 +677,15 @@
+@@ -656,6 +677,15 @@ static void mod_rejoin (void)
  		 * ahead of the new game's configs. Two frames is the buffer draining.
  		 */
  		Con_Printf ("moddl: switching to game \"%s\" to rejoin\n", mod.gamedir);
@@ -294,7 +198,7 @@
  		Cbuf_AddText (va ("game \"%s\"\n", mod.gamedir));
  		mod.state = MOD_SWITCH;
  		mod.frames = 2;
-@@ -1067,6 +1097,13 @@
+@@ -1067,6 +1097,13 @@ void CL_ModDownload_Frame (void)
  	case MOD_SWITCH:
  		if (--mod.frames > 0)
  			return;
@@ -308,7 +212,7 @@
  		Con_Printf ("moddl: rejoining %s\n", mod.target);
  		IN_Activate ();
  		key_dest = key_game;
-@@ -1378,6 +1415,9 @@
+@@ -1378,6 +1415,9 @@ qboolean CL_ModDownload_Begin (const char *missing, int nmodels, const char *ser
  		Con_Printf ("moddl: cl_mapdownload is 0 — not offering to download mod content\n");
  		return false;
  	}
@@ -318,12 +222,10 @@
  	if (mod.state != MOD_IDLE && mod.state != MOD_FAILED)
  	{
  		Con_Printf ("moddl: a download is already in progress\n");
-@@ -1521,8 +1561,110 @@
- 	Con_Printf ("moddl: cancelled\n");
- 	memset (&mod, 0, sizeof (mod));
+@@ -1523,6 +1563,108 @@ void CL_ModDownload_Cancel (void)
  	mod.state = MOD_IDLE;
-+}
-+
+ }
+ 
 +// ---------------------------------------------------------------------------
 +// overlay 0038 (issue #8): stale plans and the game-dir policy
 +// ---------------------------------------------------------------------------
@@ -379,8 +281,8 @@
 +	q_strlcpy (mod.target, target, sizeof (mod.target));
 +	q_strlcpy (mod.servergd, gd, sizeof (mod.servergd));
 +	return mod_try_local_switch (gd);
- }
- 
++}
++
 +/*
 + * Host_Connect_f, before anything else. `target` is what is being connected to.
 + *  1. A map/mod plan for a DIFFERENT server is stale: drop it, so its prompt
@@ -389,7 +291,7 @@
 + *     mapdl's own rejoins (same target) pass through.
 + *  2. If moddl switched game for another server and the game is still the one
 + *     it set, switch back. Returns true then: the caller re-queues its connect
-+ *     behind the switch's exec quake.rc / vid_unlock (COM_SwitchGame appends
++ *     behind the switch's exec quake.rc / vid_unlock (Host_SwitchGame appends
 + *     them; a connect run now would precede them, inside the VID_Lock window),
 + *     which is the same order as moddl's own MOD_SWITCH rejoin.
 + * "local" (a single-player / listen start) touches neither.
@@ -422,14 +324,14 @@
 +	// Going back to that server later should switch again: it is not a loop.
 +	mod_remove_list (mod_switched, &mod_switched_count, mod_restore_target);
 +	Con_Printf ("moddl: leaving \"%s\" (switched for %s); back to \"%s\" to join %s\n", mod_restore_from, mod_restore_target, prev, target);
-+	COM_SwitchGame (prev);
++	Host_SwitchGame (prev);
 +	return true;
 +}
 +
  static void CL_ModDownload_Accept_f (void)
  {
  	if (mod.state != MOD_PROMPT)
-@@ -1549,6 +1691,10 @@
+@@ -1549,6 +1691,10 @@ static void CL_ModDownload_Status_f (void)
  		"moddl status: state=%s title=%s gamedir=%s source=%d items=%d cur=%d total=%lld target=%s reason=%s\n", names[mod.state],
  		mod.title[0] ? mod.title : "-", mod.gamedir[0] ? mod.gamedir : "-", mod.source, mod.nitems, mod.cur, mod.plantotal,
  		mod.target[0] ? mod.target : "-", mod.reason[0] ? mod.reason : "-");
@@ -440,89 +342,111 @@
  }
  
  void CL_ModDownload_Init (void)
---- a/Quake/cl_parse.c
-+++ b/Quake/cl_parse.c
-@@ -1231,6 +1231,7 @@
- 	 * followed by the same failure. The mod flow adds the map to its own plan.
- 	 */
- 	qboolean modelgap = false;
-+	qboolean anygap = false; // overlay 0038: any model (map included) missing
- 	{
- 		static char moddl_missing[16384];
- 		int			nmodelgap = 0;
-@@ -1240,6 +1241,7 @@
- 		{
- 			if (model_precache[i][0] == '*' || COM_FileExists (model_precache[i], NULL))
- 				continue;
-+			anygap = true;
- 			if (q_strncasecmp (model_precache[i], "maps/", 5))
- 			{
- 				modelgap = true;
-@@ -1261,8 +1263,26 @@
- 			if (CL_ModDownload_Begin (moddl_missing, nmodelgap, gamedir, cl_connect_target))
- 			{
- 				// The menu screen is already up; same clean teardown as 0028.
-+				// overlay 0038 (issue #8): Host_Connect_f raised the loading plaque and
-+				// Host_EndGame does not lower it, so nothing (the consent prompt
-+				// included) was drawn until its 60 s timeout. Same as 0033's reject.
-+				SCR_EndLoadingPlaque ();
- 				Host_EndGame ("Fetching content this server needs\n");
- 			}
-+		}
-+		/*
-+		 * overlay 0038 (issue #8): the server NAMED its game directory (PREDINFO),
-+		 * it is not ours, and we have it installed. Only a map is missing (a model
-+		 * gap went to moddl above, which makes the same switch), so without this
-+		 * 0028 would fetch a map that lives in the mod's own pak. Switch to the
-+		 * mod and rejoin instead — before anything has been loaded. Nothing
-+		 * missing = no switch: joining already works, and a switch costs a
-+		 * reconnect and would override the player's Mods-menu choice.
-+		 */
-+		else if (anygap && *gamedir && CL_ModDownload_SwitchForServer (gamedir, cl_connect_target))
-+		{
-+			SCR_EndLoadingPlaque ();
-+			Host_EndGame ("Switching to the server's game\n");
- 		}
- 	}
- #endif
-@@ -1310,6 +1330,7 @@
- 			{
- 				// The menu screen and key_dest are already set by the downloader.
- 				// Host_EndGame, not Host_Error, for R6.5's reasons (see below).
-+				SCR_EndLoadingPlaque (); // overlay 0038: see the mod-gap exit above
- 				Host_EndGame ("Fetching a map this server needs\n");
- 			}
- #endif
-@@ -1349,6 +1370,9 @@
- 			// Host_EndGame, not Host_Error: same clean CL_Disconnect and unwind,
- 			// without the debug break and the stack trace. This is not a defect in
- 			// our client and must not look like one.
-+			// vkquake-ios 0038: lower the plaque Host_Connect_f raised, or the join
-+			// screen behind it is not drawn until the 60 s plaque timeout.
-+			SCR_EndLoadingPlaque ();
- 			Host_EndGame ("Server is running a map you do not have\n");
- 		}
- 	}
-@@ -2233,6 +2257,16 @@
- 				// server-command no-op registered in CL_Init is not visible, and
- 				// printed "Unknown command". It is only an offer to send downloads.
- 				Con_DPrintf2 ("Ignoring stufftext: %s", str);
-+			}
-+			else if (!q_strncasecmp (str, "fullserverinfo ", 15) && (!strchr (str, '\n') || !strchr (str, '\n')[1]))
-+			{
-+				// vkquake-ios 0038 (issue #8): FTE sends this WITHOUT "//" to an NQ
-+				// client that negotiated CSQC or PREDINFO (fteqw sv_user.c, prespawn:
-+				// va("fullserverinfo \"%s\"\n", ...)). Through the Cbuf it misses the
-+				// server-command handler registered in CL_Init ("Unknown command").
-+				// Run it directly, as the server command it is: one line only, and
-+				// not via the Cbuf, which would split the quoted info on ';'.
-+				Cmd_ExecuteString (str, src_server);
- 			}
- 			else
- 				Cbuf_AddText (str);
---- a/Quake/client.h
-+++ b/Quake/client.h
-@@ -402,6 +402,14 @@
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index 346b167f..773090af 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
+@@ -202,6 +202,12 @@ void CL_Disconnect (void)
+ 	cl.worldmodel = NULL;
+ 	cl.sendprespawn = false;
+ 	SCR_CenterPrintClear ();
++#ifdef VKQ_IOS
++	// overlay 0038: a map/mod consent prompt the player walked away from must not
++	// outlive the connection it was for (it blocked every later download with
++	// "a download is already in progress"). A prompt still on screen is kept.
++	CL_ContentDownload_DropUnattended ();
++#endif
+ }
+ 
+ void CL_Disconnect_f (void)
+@@ -988,6 +994,62 @@ int CL_GenerateRandomParticlePrecache (const char *pname)
+ 	return 0;
+ }
+ 
++/*
++===============
++CL_SignonWatchdog
++
++vkquake-ios overlay 0038 (issue #8). A join that stalls between signon stages
++(the server keeps sending nops, so net_messagetimeout's 300 s never trips) sat
++on the loading plaque with nothing drawn and no way out. After 20 s with no
++signon progress, give up cleanly: plaque down, back to the join screen.
++
++Idle time accumulates only from ordinary frames: a step longer than 1 s (the
++synchronous map load inside CL_ParseServerInfo, a hitch, the app in the
++background) is not counted, so a long but legitimate load can never fire it.
++===============
++*/
++#define SIGNON_WATCHDOG_SECONDS 20.0
++static void CL_SignonWatchdog (void)
++{
++	static int	  last_key = -1;
++	static double idle, last_time;
++	double		  now = Sys_DoubleTime ();
++	double		  dt = now - last_time;
++	int			  key;
++
++	last_time = now;
++	if (cls.state != ca_connected || cls.demoplayback || cls.signon >= SIGNONS || sv.active)
++	{
++		last_key = -1;
++		return;
++	}
++	key = cls.signon * 2 + (cl.worldmodel ? 1 : 0);
++	if (key != last_key)
++	{
++		last_key = key;
++		idle = 0;
++		return;
++	}
++	if (dt > 0 && dt < 1.0)
++		idle += dt;
++	if (idle < SIGNON_WATCHDOG_SECONDS)
++		return;
++	last_key = -1;
++	{
++		extern enum m_state_e m_return_state;
++		extern char			 m_return_reason[32];
++		int					 stage = cls.signon;
++		Con_Printf ("\nThe server stopped answering while joining (signon %d, %.0f s). Giving up.\n", stage, SIGNON_WATCHDOG_SECONDS);
++		q_snprintf (m_return_reason, sizeof (m_return_reason), "Join stalled (signon %d)", stage);
++		key_dest = key_menu;
++		m_state = (m_return_state == m_slist || m_return_state == m_lanconfig) ? m_return_state : m_main;
++		IN_Deactivate (true);
++		SCR_EndLoadingPlaque ();
++		cls.demonum = -1; // never fall into the demo loop from a failed join
++		Host_EndGame ("Join stalled at signon %d\n", stage);
++	}
++}
++
+ /*
+ ===============
+ CL_ReadFromServer
+@@ -1047,6 +1109,8 @@ int CL_ReadFromServer (void)
+ 	if (cls.signon == SIGNONS && cl.brushmodels_changed)
+ 		CL_UpdateBrushModels ();
+ 
++	CL_SignonWatchdog (); // vkquake-ios 0038
++
+ 	if (cl_shownet.value)
+ 		Con_Printf ("\n");
+ 
+@@ -1361,7 +1425,9 @@ static void CL_Viewpos_Completion_f (const char *partial)
+ static void CL_ServerExtension_FullServerinfo_f (void)
+ {
+ 	const char *newserverinfo = Cmd_Argv (1);
+-	memcpy (cl.serverinfo, newserverinfo, sizeof (cl.serverinfo)); // just replace it
++	// vkquake-ios 0038: argv slots are 1024 bytes and serverinfo is 8192, so the
++	// memcpy read ~7 KB past the argument. Copy the string, not the buffer.
++	q_strlcpy (cl.serverinfo, newserverinfo, sizeof (cl.serverinfo)); // just replace it
+ }
+ static void CL_ServerExtension_ServerinfoUpdate_f (void)
+ {
+diff --git a/Quake/client/client.h b/Quake/client/client.h
+index 511ea201..12300bfc 100644
+--- a/Quake/client/client.h
++++ b/Quake/client/client.h
+@@ -403,6 +403,14 @@ qboolean	CL_ModDownload_Prompting (void);
  qboolean	CL_ModDownload_Failed (void);
  const char *CL_ModDownload_Line1 (void);
  const char *CL_ModDownload_Line2 (void);
@@ -537,16 +461,101 @@
  #endif
  
  void SV_UpdateInfo (int edict, const char *keyname, const char *value);
---- a/Quake/host_cmd.c
-+++ b/Quake/host_cmd.c
-@@ -1891,6 +1891,19 @@
+diff --git a/Quake/client/parse.c b/Quake/client/parse.c
+index 48f80fa8..be489c2b 100644
+--- a/Quake/client/parse.c
++++ b/Quake/client/parse.c
+@@ -1263,6 +1263,7 @@ static void CL_ParseServerInfo (void)
+ 	 * followed by the same failure. The mod flow adds the map to its own plan.
+ 	 */
+ 	qboolean modelgap = false;
++	qboolean anygap = false; // overlay 0038: any model (map included) missing
+ 	{
+ 		static char moddl_missing[16384];
+ 		int			nmodelgap = 0;
+@@ -1272,6 +1273,7 @@ static void CL_ParseServerInfo (void)
+ 		{
+ 			if (model_precache[i][0] == '*' || COM_FileExists (model_precache[i], NULL))
+ 				continue;
++			anygap = true;
+ 			if (q_strncasecmp (model_precache[i], "maps/", 5))
+ 			{
+ 				modelgap = true;
+@@ -1293,9 +1295,27 @@ static void CL_ParseServerInfo (void)
+ 			if (CL_ModDownload_Begin (moddl_missing, nmodelgap, gamedir, cl_connect_target))
+ 			{
+ 				// The menu screen is already up; same clean teardown as 0028.
++				// overlay 0038 (issue #8): Host_Connect_f raised the loading plaque and
++				// Host_EndGame does not lower it, so nothing (the consent prompt
++				// included) was drawn until its 60 s timeout. Same as 0033's reject.
++				SCR_EndLoadingPlaque ();
+ 				Host_EndGame ("Fetching content this server needs\n");
+ 			}
+ 		}
++		/*
++		 * overlay 0038 (issue #8): the server NAMED its game directory (PREDINFO),
++		 * it is not ours, and we have it installed. Only a map is missing (a model
++		 * gap went to moddl above, which makes the same switch), so without this
++		 * 0028 would fetch a map that lives in the mod's own pak. Switch to the
++		 * mod and rejoin instead — before anything has been loaded. Nothing
++		 * missing = no switch: joining already works, and a switch costs a
++		 * reconnect and would override the player's Mods-menu choice.
++		 */
++		else if (anygap && *gamedir && CL_ModDownload_SwitchForServer (gamedir, cl_connect_target))
++		{
++			SCR_EndLoadingPlaque ();
++			Host_EndGame ("Switching to the server's game\n");
++		}
+ 	}
+ #endif
+ 
+@@ -1342,6 +1362,7 @@ static void CL_ParseServerInfo (void)
+ 			{
+ 				// The menu screen and key_dest are already set by the downloader.
+ 				// Host_EndGame, not Host_Error, for R6.5's reasons (see below).
++				SCR_EndLoadingPlaque (); // overlay 0038: see the mod-gap exit above
+ 				Host_EndGame ("Fetching a map this server needs\n");
+ 			}
+ #endif
+@@ -1381,6 +1402,9 @@ static void CL_ParseServerInfo (void)
+ 			// Host_EndGame, not Host_Error: same clean CL_Disconnect and unwind,
+ 			// without the debug break and the stack trace. This is not a defect in
+ 			// our client and must not look like one.
++			// vkquake-ios 0038: lower the plaque Host_Connect_f raised, or the join
++			// screen behind it is not drawn until the 60 s plaque timeout.
++			SCR_EndLoadingPlaque ();
+ 			Host_EndGame ("Server is running a map you do not have\n");
+ 		}
+ 	}
+@@ -2247,6 +2271,16 @@ void CL_ParseServerMessage (void)
+ 				// printed "Unknown command". It is only an offer to send downloads.
+ 				Con_DPrintf2 ("Ignoring stufftext: %s", str);
+ 			}
++			else if (!q_strncasecmp (str, "fullserverinfo ", 15) && (!strchr (str, '\n') || !strchr (str, '\n')[1]))
++			{
++				// vkquake-ios 0038 (issue #8): FTE sends this WITHOUT "//" to an NQ
++				// client that negotiated CSQC or PREDINFO (fteqw sv_user.c, prespawn:
++				// va("fullserverinfo \"%s\"\n", ...)). Through the Cbuf it misses the
++				// server-command handler registered in CL_Init ("Unknown command").
++				// Run it directly, as the server command it is: one line only, and
++				// not via the Cbuf, which would split the quoted info on ';'.
++				Cmd_ExecuteString (str, src_server);
++			}
+ 			else
+ 				Cbuf_AddText (str);
+ 			break;
+diff --git a/Quake/host/commands.c b/Quake/host/commands.c
+index 8baa65ff..b234a54d 100644
+--- a/Quake/host/commands.c
++++ b/Quake/host/commands.c
+@@ -891,6 +891,19 @@ static void Host_Connect_f (void)
  {
  	char name[MAX_QPATH];
  
 +#ifdef VKQ_IOS
 +	// overlay 0038 (issue #8): before joining a DIFFERENT server, drop map/mod
 +	// download plans left over for the previous one, and undo a game switch the
-+	// mod downloader made for it. When the game was switched, COM_SwitchGame has
++	// mod downloader made for it. When the game was switched, Host_SwitchGame has
 +	// queued exec quake.rc + vid_unlock; this connect goes in behind them, the
 +	// same order as moddl's own MOD_SWITCH rejoin.
 +	q_strlcpy (name, Cmd_Argv (1), sizeof (name)); // the switch may re-tokenize
@@ -559,9 +568,11 @@
  	cls.demonum = -1; // stop demo loop in case this fails
  	if (cls.demoplayback)
  	{
---- a/Quake/net_main.c
-+++ b/Quake/net_main.c
-@@ -592,6 +592,14 @@
+diff --git a/Quake/net/net.c b/Quake/net/net.c
+index 3582858d..76f3c450 100644
+--- a/Quake/net/net.c
++++ b/Quake/net/net.c
+@@ -592,6 +592,14 @@ qsocket_t *NET_Connect (const char *host)
  			if (n < hostCacheCount)
  				goto JustDoIt;
  		}

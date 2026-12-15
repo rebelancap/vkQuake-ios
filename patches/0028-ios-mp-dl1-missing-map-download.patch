@@ -1,60 +1,8 @@
-diff --git a/Quake/cl_main.c b/Quake/cl_main.c
-index 1a3b8d22..4b099242 100644
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
-@@ -56,6 +56,10 @@ cvar_t cl_confirmquit = {"cl_confirmquit", "0", CVAR_ARCHIVE};
- 
- client_static_t cls;
- client_state_t	cl;
-+#ifdef VKQ_IOS
-+// overlay 0028: see client.h. Written only in CL_EstablishConnection.
-+char cl_connect_target[256];
-+#endif
- // FIXME: put these on hunk?
- lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
- dlight_t		cl_dlights[MAX_DLIGHTS];
-@@ -229,6 +233,22 @@ void CL_EstablishConnection (const char *host)
- 		Host_Error ("CL_Connect: connect failed");
- 	Con_DPrintf ("CL_EstablishConnection: connected to %s\n", host);
- 
-+#ifdef VKQ_IOS
-+	/*
-+	 * overlay 0028 — REMEMBER WHAT THE PLAYER TYPED (or what the server-list row
-+	 * handed to `connect`). This is the only moment the destination exists as the
-+	 * string the player chose: from here on it is a qsocket, and the missing-map
-+	 * handler in CL_ParseServerInfo — which runs several signon messages later,
-+	 * and after a mid-game changelevel runs again with no menu interaction at all
-+	 * — needs to be able to reissue exactly that `connect`.
-+	 *
-+	 * Recorded AFTER NET_Connect succeeded, so a failed attempt never overwrites
-+	 * a good address. "local" is stored like anything else and is harmless: a
-+	 * listen server cannot be missing its own map.
-+	 */
-+	q_strlcpy (cl_connect_target, host ? host : "", sizeof (cl_connect_target));
-+#endif
-+
- 	cls.demonum = -1; // not in the demo loop now
- 	cls.state = ca_connected;
- 	cls.signon = 0;						   // need all the signon messages before playing
-@@ -1510,6 +1530,13 @@ void CL_Init (void)
- 	}
- #endif
- 
-+#ifdef VKQ_IOS
-+	// overlay 0028: cl_mapdownload + the two source URLs + the size caps, and the
-+	// mapdl_accept/cancel/status commands. Before the config exec (Host_Init runs
-+	// CL_Init first), so the archived value restores.
-+	CL_MapDownload_Init ();
-+#endif
-+
- 	Cvar_RegisterVariable (&cl_name);
- 	Cvar_RegisterVariable (&cl_topcolor);
- 	Cvar_RegisterVariable (&cl_bottomcolor);
-diff --git a/Quake/cl_mapdl.c b/Quake/cl_mapdl.c
+diff --git a/Quake/client/cl_mapdl.c b/Quake/client/cl_mapdl.c
 new file mode 100644
 index 00000000..8d5fbc26
 --- /dev/null
-+++ b/Quake/cl_mapdl.c
++++ b/Quake/client/cl_mapdl.c
 @@ -0,0 +1,1026 @@
 +/*
 +Copyright (C) 1996-2001 Id Software, Inc.
@@ -1082,11 +1030,99 @@ index 00000000..8d5fbc26
 +}
 +
 +#endif // VKQ_IOS
-diff --git a/Quake/cl_parse.c b/Quake/cl_parse.c
-index 30154578..43f73edb 100644
---- a/Quake/cl_parse.c
-+++ b/Quake/cl_parse.c
-@@ -1132,6 +1132,35 @@ static void CL_ParseServerInfo (void)
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index 11674c94..66be0ce9 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
+@@ -56,6 +56,10 @@ cvar_t cl_confirmquit = {"cl_confirmquit", "0", CVAR_ARCHIVE};
+ 
+ client_static_t cls;
+ client_state_t	cl;
++#ifdef VKQ_IOS
++// overlay 0028: see client.h. Written only in CL_EstablishConnection.
++char cl_connect_target[256];
++#endif
+ // FIXME: put these on hunk?
+ lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
+ dlight_t		cl_dlights[MAX_DLIGHTS];
+@@ -229,6 +233,22 @@ void CL_EstablishConnection (const char *host)
+ 		Host_Error ("CL_Connect: connect failed");
+ 	Con_DPrintf ("CL_EstablishConnection: connected to %s\n", host);
+ 
++#ifdef VKQ_IOS
++	/*
++	 * overlay 0028 — REMEMBER WHAT THE PLAYER TYPED (or what the server-list row
++	 * handed to `connect`). This is the only moment the destination exists as the
++	 * string the player chose: from here on it is a qsocket, and the missing-map
++	 * handler in CL_ParseServerInfo — which runs several signon messages later,
++	 * and after a mid-game changelevel runs again with no menu interaction at all
++	 * — needs to be able to reissue exactly that `connect`.
++	 *
++	 * Recorded AFTER NET_Connect succeeded, so a failed attempt never overwrites
++	 * a good address. "local" is stored like anything else and is harmless: a
++	 * listen server cannot be missing its own map.
++	 */
++	q_strlcpy (cl_connect_target, host ? host : "", sizeof (cl_connect_target));
++#endif
++
+ 	cls.demonum = -1; // not in the demo loop now
+ 	cls.state = ca_connected;
+ 	cls.signon = 0;						   // need all the signon messages before playing
+@@ -1526,6 +1546,13 @@ void CL_Init (void)
+ 	}
+ #endif
+ 
++#ifdef VKQ_IOS
++	// overlay 0028: cl_mapdownload + the two source URLs + the size caps, and the
++	// mapdl_accept/cancel/status commands. Before the config exec (Host_Init runs
++	// CL_Init first), so the archived value restores.
++	CL_MapDownload_Init ();
++#endif
++
+ 	Cvar_RegisterVariable (&cl_name);
+ 	Cvar_RegisterVariable (&cl_topcolor);
+ 	Cvar_RegisterVariable (&cl_bottomcolor);
+diff --git a/Quake/client/client.h b/Quake/client/client.h
+index 4b1ec956..dce6c011 100644
+--- a/Quake/client/client.h
++++ b/Quake/client/client.h
+@@ -365,6 +365,31 @@ void CL_Disconnect (void);
+ void CL_Disconnect_f (void);
+ void CL_NextDemo (void);
+ 
++#ifdef VKQ_IOS
++//
++// cl_mapdl.c — vkquake-ios overlay 0028: fetch a map the server is running and
++// we do not have, then rejoin. See the header comment in cl_mapdl.c for why
++// there are two sources and what this deliberately refuses to do.
++//
++// The address the player last connected with, stashed at CL_EstablishConnection
++// because that is the only place it is known as a STRING. By the time the
++// missing-map check runs, cls.netcon holds a socket, not the "1.2.3.4:26000"
++// (or hostname) the player chose — and the rejoin has to reproduce their choice
++// exactly, not a reverse-resolved approximation of it.
++extern char cl_connect_target[256];
++
++void	 CL_MapDownload_Init (void);
++void	 CL_MapDownload_Frame (void);
++qboolean CL_MapDownload_Begin (const char *modelname, const char *servergamedir, const char *target);
++void	 CL_MapDownload_Cancel (void);
++// menu-facing view of the state machine (menu.c draws, cl_mapdl.c decides)
++int			CL_MapDownload_State (void);
++qboolean	CL_MapDownload_Prompting (void);
++qboolean	CL_MapDownload_Failed (void);
++const char *CL_MapDownload_Line1 (void);
++const char *CL_MapDownload_Line2 (void);
++#endif
++
+ void SV_UpdateInfo (int edict, const char *keyname, const char *value);
+ 
+ //
+diff --git a/Quake/client/parse.c b/Quake/client/parse.c
+index b9092e2a..7c1864e5 100644
+--- a/Quake/client/parse.c
++++ b/Quake/client/parse.c
+@@ -1168,6 +1168,35 @@ static void CL_ParseServerInfo (void)
  			const char			*missing = COM_SkipPath (model_precache[i]);
  			const qboolean		 ismap = !q_strncasecmp (model_precache[i], "maps/", 5);
  
@@ -1122,47 +1158,11 @@ index 30154578..43f73edb 100644
  			Con_Printf ("\nThis server is running %s \"%s\", which you do not have.\n", ismap ? "a map" : "a model", missing);
  			Con_Printf ("vkQuake cannot download game content from servers; you need the file installed.\n\n");
  
-diff --git a/Quake/client.h b/Quake/client.h
-index 5b3f5d70..a44bd4bb 100644
---- a/Quake/client.h
-+++ b/Quake/client.h
-@@ -364,6 +364,31 @@ void CL_Disconnect (void);
- void CL_Disconnect_f (void);
- void CL_NextDemo (void);
- 
-+#ifdef VKQ_IOS
-+//
-+// cl_mapdl.c — vkquake-ios overlay 0028: fetch a map the server is running and
-+// we do not have, then rejoin. See the header comment in cl_mapdl.c for why
-+// there are two sources and what this deliberately refuses to do.
-+//
-+// The address the player last connected with, stashed at CL_EstablishConnection
-+// because that is the only place it is known as a STRING. By the time the
-+// missing-map check runs, cls.netcon holds a socket, not the "1.2.3.4:26000"
-+// (or hostname) the player chose — and the rejoin has to reproduce their choice
-+// exactly, not a reverse-resolved approximation of it.
-+extern char cl_connect_target[256];
-+
-+void	 CL_MapDownload_Init (void);
-+void	 CL_MapDownload_Frame (void);
-+qboolean CL_MapDownload_Begin (const char *modelname, const char *servergamedir, const char *target);
-+void	 CL_MapDownload_Cancel (void);
-+// menu-facing view of the state machine (menu.c draws, cl_mapdl.c decides)
-+int			CL_MapDownload_State (void);
-+qboolean	CL_MapDownload_Prompting (void);
-+qboolean	CL_MapDownload_Failed (void);
-+const char *CL_MapDownload_Line1 (void);
-+const char *CL_MapDownload_Line2 (void);
-+#endif
-+
- void SV_UpdateInfo (int edict, const char *keyname, const char *value);
- 
- //
-diff --git a/Quake/common.c b/Quake/common.c
-index a17ed708..906da96b 100644
---- a/Quake/common.c
-+++ b/Quake/common.c
-@@ -4272,6 +4272,289 @@ static size_t mz_zip_file_read_func (void *opaque, mz_uint64 ofs, void *buf, siz
+diff --git a/Quake/core/common.c b/Quake/core/common.c
+index 35942a36..215fe2b6 100644
+--- a/Quake/core/common.c
++++ b/Quake/core/common.c
+@@ -3724,6 +3724,289 @@ static size_t mz_zip_file_read_func (void *opaque, mz_uint64 ofs, void *buf, siz
  #endif
  }
  
@@ -1452,11 +1452,11 @@ index a17ed708..906da96b 100644
  /*
  ================
  LOC_LoadFile
-diff --git a/Quake/common.h b/Quake/common.h
-index 2a156793..9519298b 100644
---- a/Quake/common.h
-+++ b/Quake/common.h
-@@ -482,6 +482,14 @@ size_t COM_SanitizeDescriptionString (char *dst, size_t dstsize, const char *src
+diff --git a/Quake/core/common.h b/Quake/core/common.h
+index 5d49de72..0533059f 100644
+--- a/Quake/core/common.h
++++ b/Quake/core/common.h
+@@ -422,6 +422,14 @@ size_t COM_SanitizeDescriptionString (char *dst, size_t dstsize, const char *src
  #define FS_ENT_FILE		 (1 << 0)
  #define FS_ENT_DIRECTORY (1 << 1)
  
@@ -1471,11 +1471,11 @@ index 2a156793..9519298b 100644
  /* The following FS_*() stdio replacements are necessary if one is
   * to perform non-sequential reads on files reopened on pak files
   * because we need the bookkeeping about file start/end positions.
-diff --git a/Quake/host.c b/Quake/host.c
-index e91d722e..b0f0425f 100644
---- a/Quake/host.c
-+++ b/Quake/host.c
-@@ -1246,6 +1246,20 @@ static void _Host_Frame (double time)
+diff --git a/Quake/host/host.c b/Quake/host/host.c
+index 246784cf..eb037eb0 100644
+--- a/Quake/host/host.c
++++ b/Quake/host/host.c
+@@ -1330,6 +1330,20 @@ static void _Host_Frame (double time)
  	if (host_framecount == 0)
  		SCR_EndStartupLoadingPlaque ();
  
@@ -1496,11 +1496,11 @@ index e91d722e..b0f0425f 100644
  	NET_Poll ();
  
  	if (cl.sendprespawn)
-diff --git a/Quake/menu.c b/Quake/menu.c
-index b19b8dab..5387ee1b 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -79,6 +79,10 @@ static void M_LanConfig_Key (int key);
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index a4ce6288..206d429c 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -77,6 +77,10 @@ static void M_LanConfig_Key (int key);
  static void M_MPGameOptions_Key (int key);
  static void M_Search_Key (int key);
  static void M_ServerList_Key (int key);
@@ -1511,7 +1511,7 @@ index b19b8dab..5387ee1b 100644
  static void M_Options_Key (int key);
  static void M_Keys_Key (int key);
  static void M_Help_Key (int key);
-@@ -5431,6 +5435,117 @@ static void M_ServerList_Key (int k)
+@@ -4836,6 +4840,117 @@ static void M_ServerList_Key (int k)
  	}
  }
  
@@ -1629,7 +1629,7 @@ index b19b8dab..5387ee1b 100644
  //=============================================================================
  /* Custom gfx checks (from Ironwail) */
  
-@@ -5728,6 +5843,12 @@ void M_Draw (cb_context_t *cbx)
+@@ -5138,6 +5253,12 @@ void M_Draw (cb_context_t *cbx)
  	case m_slist:
  		M_ServerList_Draw (cbx);
  		break;
@@ -1642,7 +1642,7 @@ index b19b8dab..5387ee1b 100644
  	}
  
  	Draw_SetOpacity (1.0f);
-@@ -5895,6 +6016,12 @@ void M_Keydown (int key, qboolean repeat)
+@@ -5309,6 +5430,12 @@ void M_Keydown (int key, qboolean repeat)
  	case m_slist:
  		M_ServerList_Key (key);
  		return;
@@ -1655,12 +1655,12 @@ index b19b8dab..5387ee1b 100644
  	}
  }
  
-diff --git a/Quake/menu.h b/Quake/menu.h
-index 31345d5a..90eaec8a 100644
---- a/Quake/menu.h
-+++ b/Quake/menu.h
-@@ -49,6 +49,13 @@ enum m_state_e
- 	m_mods,
+diff --git a/Quake/menu/menu.h b/Quake/menu/menu.h
+index 5b6d95ec..2648c07f 100644
+--- a/Quake/menu/menu.h
++++ b/Quake/menu/menu.h
+@@ -50,6 +50,13 @@ enum m_state_e
+ 	m_moddownload,
  	m_maps,
  	m_skill,
 +#ifdef VKQ_IOS
@@ -1673,7 +1673,7 @@ index 31345d5a..90eaec8a 100644
  };
  
  extern enum m_state_e m_state;
-@@ -75,6 +82,9 @@ void	 M_MenuChanged ();
+@@ -79,6 +86,9 @@ void M_OpenSkillMenu (const char *name);
  void M_Menu_Main_f (void);
  void M_Menu_Options_f (void);
  void M_Menu_Quit_f (void);
@@ -1684,20 +1684,20 @@ index 31345d5a..90eaec8a 100644
  void M_Print (cb_context_t *cbx, int cx, int cy, const char *str);
  
 diff --git a/meson.build b/meson.build
-index 459c7826..254962e0 100644
+index 6303678f..7fd91f53 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -227,6 +227,13 @@ srcs = [
-     'Quake/cl_demo.c',
-     'Quake/cl_input.c',
-     'Quake/cl_main.c',
+@@ -232,6 +232,13 @@ srcs = [
+     'Quake/client/client.c',
+     'Quake/client/demo.c',
+     'Quake/client/input.c',
 +    # vkquake-ios overlay 0028 (MP-DL1): the missing-map downloader. The whole
 +    # translation unit is #ifdef VKQ_IOS, so on the macOS oracle it compiles to an
 +    # empty object — it is listed unconditionally anyway because the iOS/visionOS
 +    # builds derive their source list from the oracle's object list
 +    # (scripts/build-sim.sh, scripts/build-ios.sh) and a conditional entry here
 +    # would silently drop the file from the device build.
-+    'Quake/cl_mapdl.c',
-     'Quake/cl_parse.c',
-     'Quake/cl_tent.c',
-     'Quake/cmd.c',
++    'Quake/client/cl_mapdl.c',
+     'Quake/client/parse.c',
+     'Quake/client/statusbar.c',
+     'Quake/client/temp_entities.c',

@@ -6,10 +6,10 @@ the 3-finger tap, and soft-keyboard typing (insertText:, where ` / ~ toggle the
 console). Exists because injected UIKit touches do not reach the shell on the
 simulator. Applies on top of 0012.
 
-diff --git a/Quake/in_sdl.c b/Quake/in_sdl.c
-index 58c9ca71..8512dbc6 100644
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index 0d06738f..e6ea799d 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
 @@ -362,6 +362,7 @@ extern void VKQ_iOS_SetTextActive (int active);
  static void IN_TouchLook_f (void); // defined with the touch bridge below
  static void IN_TouchEdit_f (void);  // ditto
@@ -26,7 +26,7 @@ index 58c9ca71..8512dbc6 100644
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -1288,6 +1290,26 @@ static void IN_FakeTouch_f (void)
+@@ -1295,6 +1297,26 @@ static void IN_FakeTouch_f (void)
  	VKQ_iOS_FakeTouch ((float)atof (Cmd_Argv (1)), (float)atof (Cmd_Argv (2)), phase);
  }
  

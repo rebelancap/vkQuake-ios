@@ -1,6 +1,32 @@
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -310,6 +310,15 @@
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index c3b6b5b6..4f02613c 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
+@@ -219,6 +219,19 @@ void IN_SendKeyEvents (void)
+ #endif
+ 			vid.width = event.window.data1;
+ 			vid.height = event.window.data2;
++#ifdef VKQ_IOS
++			// overlay 0039: SDL reports bounds x screen.nativeScale; the Metal
++			// layer's natural size wins when the shell has rescaled it.
++			{
++				extern int VKQ_iOS_DrawableSize (int *w, int *h);
++				int		   dw, dh;
++				if (VKQ_iOS_DrawableSize (&dw, &dh))
++				{
++					vid.width = dw;
++					vid.height = dh;
++				}
++			}
++#endif
+ 			vid.restart_next_frame = true;
+ 			Cvar_FindVar ("scr_conscale")->callback (NULL);
+ 			break;
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index 880322a5..5b99ac6b 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -235,6 +235,15 @@ static void VID_Gamma_Init (void)
  VID_GetCurrentWidth
  ======================
  */
@@ -16,7 +42,7 @@
  static int VID_GetCurrentWidth (void)
  {
  	int w = 0, h = 0;
-@@ -317,6 +326,10 @@
+@@ -242,6 +251,10 @@ static int VID_GetCurrentWidth (void)
  	if (vkq_stereo3d_active && vkq_stereo3d_vidw > 0)
  		return vkq_stereo3d_vidw; // overlay 0010: panel resolution, not window
  #endif
@@ -27,7 +53,7 @@
  #ifdef USE_SDL3
  	SDL_GetWindowSizeInPixels (draw_context, &w, &h);
  #else
-@@ -337,6 +350,10 @@
+@@ -262,6 +275,10 @@ static int VID_GetCurrentHeight (void)
  	if (vkq_stereo3d_active && vkq_stereo3d_vidh > 0)
  		return vkq_stereo3d_vidh; // overlay 0010: panel resolution, not window
  #endif
@@ -38,7 +64,7 @@
  #ifdef USE_SDL3
  	SDL_GetWindowSizeInPixels (draw_context, &w, &h);
  #else
-@@ -345,6 +362,24 @@
+@@ -270,6 +287,24 @@ static int VID_GetCurrentHeight (void)
  	return h;
  }
  
@@ -63,25 +89,3 @@
  /*
  ================
  VID_GetCurrentWindowWidth
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
-@@ -219,6 +219,19 @@
- #endif
- 			vid.width = event.window.data1;
- 			vid.height = event.window.data2;
-+#ifdef VKQ_IOS
-+			// overlay 0039: SDL reports bounds x screen.nativeScale; the Metal
-+			// layer's natural size wins when the shell has rescaled it.
-+			{
-+				extern int VKQ_iOS_DrawableSize (int *w, int *h);
-+				int		   dw, dh;
-+				if (VKQ_iOS_DrawableSize (&dw, &dh))
-+				{
-+					vid.width = dw;
-+					vid.height = dh;
-+				}
-+			}
-+#endif
- 			vid.restart_next_frame = true;
- 			Cvar_FindVar ("scr_conscale")->callback (NULL);
- 			break;

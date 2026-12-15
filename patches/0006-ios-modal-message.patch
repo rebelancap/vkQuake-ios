@@ -1,8 +1,8 @@
-diff --git a/Quake/common.c b/Quake/common.c
-index 3531d655..3cb8c336 100644
---- a/Quake/common.c
-+++ b/Quake/common.c
-@@ -3075,6 +3075,13 @@ void COM_SwitchGame (const char *paths)
+diff --git a/Quake/host/host.c b/Quake/host/host.c
+index 0f5cac28..eceda27f 100644
+--- a/Quake/host/host.c
++++ b/Quake/host/host.c
+@@ -466,6 +466,13 @@ void Host_SwitchGame (const char *paths)
  		Draw_NewGame ();
  		R_NewGame ();
  		M_NewGame ();
@@ -16,11 +16,11 @@ index 3531d655..3cb8c336 100644
  	}
  	ExtraMaps_NewGame ();
  	Host_Resetdemos ();
-diff --git a/Quake/gl_screen.c b/Quake/gl_screen.c
-index d10a0479..fbb38e04 100644
---- a/Quake/gl_screen.c
-+++ b/Quake/gl_screen.c
-@@ -655,6 +655,10 @@ void SCR_LoadPics (void)
+diff --git a/Quake/renderer/screen.c b/Quake/renderer/screen.c
+index 4869e8bc..62695bde 100644
+--- a/Quake/renderer/screen.c
++++ b/Quake/renderer/screen.c
+@@ -657,6 +657,10 @@ void SCR_LoadPics (void)
  SCR_Init
  ==================
  */
@@ -31,7 +31,7 @@ index d10a0479..fbb38e04 100644
  void SCR_Init (void)
  {
  	// johnfitz -- new cvars
-@@ -718,6 +722,9 @@ void SCR_Init (void)
+@@ -723,6 +727,9 @@ void SCR_Init (void)
  		CFG_CloseConfig ();
  	}
  
@@ -41,7 +41,7 @@ index d10a0479..fbb38e04 100644
  	Cmd_AddCommand ("screenshot", SCR_ScreenShot_f);
  	Cmd_AddCommand ("sizeup", SCR_SizeUp_f);
  	Cmd_AddCommand ("sizedown", SCR_SizeDown_f);
-@@ -1515,16 +1522,37 @@ int SCR_ModalMessage (const char *text, float timeout) // johnfitz -- timeout
+@@ -1520,16 +1527,37 @@ int SCR_ModalMessage (const char *text, float timeout) // johnfitz -- timeout
  	time2 = 0.0f;						 // johnfitz -- timeout
  
  	Key_BeginInputGrab ();
@@ -79,7 +79,7 @@ index d10a0479..fbb38e04 100644
  
  	//	SCR_UpdateScreen (); //johnfitz -- commented out
  
-@@ -1571,6 +1599,587 @@ void SCR_TileClear (cb_context_t *cbx)
+@@ -1576,6 +1604,587 @@ void SCR_TileClear (cb_context_t *cbx)
  	}
  }
  
@@ -667,7 +667,7 @@ index d10a0479..fbb38e04 100644
  /*
  ==================
  SCR_DrawGUI
-@@ -1626,6 +2235,9 @@ static void SCR_DrawGUI (void *unused)
+@@ -1631,6 +2240,9 @@ static void SCR_DrawGUI (void *unused)
  		SCR_DrawSaving (cbx);
  		SCR_CheckDrawCenterString (cbx);
  		Sbar_Draw (cbx);

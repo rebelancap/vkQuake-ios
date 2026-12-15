@@ -1,8 +1,68 @@
-diff --git a/Quake/gl_vidsdl.c b/Quake/gl_vidsdl.c
-index ddeb68cf..fce93e2e 100644
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -5774,6 +5774,30 @@ cvar_t vkqvr_holscale = {"vkqvr_holscale", "0.80", CVAR_NONE};
+diff --git a/Quake/host/commands.c b/Quake/host/commands.c
+index 85e06ad1..3fa150a5 100644
+--- a/Quake/host/commands.c
++++ b/Quake/host/commands.c
+@@ -159,6 +159,55 @@ Host_God_f
+ Sets client to godmode
+ ==================
+ */
++#ifdef VKQ_IOS
++/*
++==================
++vkquake-ios overlay 0023 — R6 part C6: the Cheats rows read GROUND TRUTH.
++
++A settings switch that only remembers what it last sent is a lie the first time
++anything else changes the state — a fresh level clears FL_GODMODE, an old save
++restores it, and the console `god` command exists. The local server is always
++in-process on this platform, so the flag on the player edict is readable
++directly and the switch shows what the game IS rather than what the UI asked
++for. The setter uses `god 1`/`god 0` (johnfitz's explicit form, right below)
++rather than the bare toggle, so re-asserting can never invert the state.
++==================
++*/
++static edict_t *VKQ_iOS_LocalPlayerEdict (void)
++{
++	if (!sv.active || !svs.clients || svs.maxclients < 1 || !svs.clients[0].active)
++		return NULL;
++	return svs.clients[0].edict;
++}
++
++int VKQ_iOS_CheatsAvailable (void)
++{
++	// Cheats are refused in deathmatch by the engine itself; saying so up front
++	// keeps the row from looking broken.
++	return (VKQ_iOS_LocalPlayerEdict () != NULL && !deathmatch.value) ? 1 : 0;
++}
++
++int VKQ_iOS_GodModeActive (void)
++{
++	edict_t *e = VKQ_iOS_LocalPlayerEdict ();
++	return (e && ((int)e->v.flags & FL_GODMODE)) ? 1 : 0;
++}
++
++void VKQ_iOS_SetGodMode (int on)
++{
++	if (!VKQ_iOS_CheatsAvailable ())
++		return;
++	Cbuf_AddText (on ? "god 1\n" : "god 0\n");
++}
++
++// Which level is loaded, for the once-per-spawn re-assert. A fresh spawn clears
++// FL_GODMODE, so a switch left ON has to say so again — but ONLY on a level
++// change, never continuously: a player who types `god` in the console mid-level
++// means it, and a tick that argued with them every frame would be a bug wearing
++// a feature's clothes.
++const char *VKQ_iOS_LevelName (void) { return sv.active ? sv.name : ""; }
++#endif
++
+ static void Host_God_f (void)
+ {
+ 	if (cmd_source != src_client)
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index 1adc8b34..2ac392a9 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -4084,6 +4084,30 @@ cvar_t vkqvr_holscale = {"vkqvr_holscale", "0.80", CVAR_NONE};
  // slider that moved only the drawn model would re-create the bug it exists to
  // work around.
  cvar_t vkqvr_holfwd = {"vkqvr_holfwd", "0", CVAR_NONE};
@@ -33,7 +93,7 @@ index ddeb68cf..fce93e2e 100644
  
  void VKQ_VR_RegisterCvars (void)
  {
-@@ -5799,6 +5823,9 @@ void VKQ_VR_RegisterCvars (void)
+@@ -4109,6 +4133,9 @@ void VKQ_VR_RegisterCvars (void)
  	Cvar_RegisterVariable (&vkqvr_xhairthick);
  	Cvar_RegisterVariable (&vkqvr_holscale);
  	Cvar_RegisterVariable (&vkqvr_holfwd);
@@ -43,7 +103,7 @@ index ddeb68cf..fce93e2e 100644
  	Cvar_RegisterVariable (&vkqvr_flick_y);
  	Cvar_RegisterVariable (&vkqvr_flick_x);
  	Cvar_RegisterVariable (&vkqvr_flick_off);
-@@ -5847,7 +5874,7 @@ void	 VKQ_VR_AimAngles (float out[3]);
+@@ -4157,7 +4184,7 @@ void	 VKQ_VR_AimAngles (float out[3]);
  float	 VKQ_VR_WeaponMuzzle (void);
  qboolean VKQ_VR_MuzzleWorld (vec3_t org, vec3_t fwd);
  qboolean VKQ_VR_AimRay (vec3_t org, vec3_t dir);
@@ -52,7 +112,7 @@ index ddeb68cf..fce93e2e 100644
  // overlay 0020 — R3's grip machine, driven from VKQ_VR_ApplyHandInput below and
  // defined at the end of the file with the rest of the holster geometry.
  static void VKQ_VR_UpdateHolsters (double now);
-@@ -5865,6 +5892,9 @@ static void		vkq_vr_holster_note (const char *fmt, ...) FUNC_PRINTF (1, 2);
+@@ -4175,6 +4202,9 @@ static void		vkq_vr_holster_note (const char *fmt, ...) FUNC_PRINTF (1, 2);
  void			VKQ_VR_CycleWeapon (qboolean next);
  int				VKQ_VR_HideViewent (void);
  void			VKQ_VR_ImmersiveReset (const char *why);
@@ -62,7 +122,7 @@ index ddeb68cf..fce93e2e 100644
  
  // The hand a shot leaves from THIS frame. Normally the aim hand; in Immersive
  // dual wield it is whichever trigger is firing, so aim, muzzle, crosshair and
-@@ -5872,6 +5902,409 @@ void			VKQ_VR_ImmersiveReset (const char *why);
+@@ -4182,6 +4212,409 @@ void			VKQ_VR_ImmersiveReset (const char *why);
  // accessor, so they cannot disagree.
  static int vkq_vr_active_hand (void) { return (vkq_vr_shoot_hand >= 0) ? vkq_vr_shoot_hand : vkq_vr_aim_hand (); }
  
@@ -472,7 +532,7 @@ index ddeb68cf..fce93e2e 100644
  // How far the wish vector was rotated this frame (charter A6's movement
  // direction). Published for the diagnostics line the simulator asserts on —
  // "the movement rotated" is otherwise invisible in a screenshot.
-@@ -6021,6 +6454,117 @@ void VKQ_VR_GetStats (int *met, int *engine_timeouts, int *shell_timeouts)
+@@ -4331,6 +4764,117 @@ void VKQ_VR_GetStats (int *met, int *engine_timeouts, int *shell_timeouts)
  // yaw is what the base view matrix rotates by; the head angles are what the SENT
  // viewangles carry, so the server aims where the player is actually looking.
  void  VKQ_VR_SetHeadAngles (float pitch, float yaw) { vkq_vr_head_pitch = pitch, vkq_vr_head_yaw = yaw; }
@@ -590,7 +650,7 @@ index ddeb68cf..fce93e2e 100644
  void  VKQ_VR_SetBodyYaw (float yaw) { vkq_vr_body_yaw = anglemod (yaw); }
  float VKQ_VR_GetBodyYaw (void) { return vkq_vr_body_yaw; }
  void  VKQ_VR_SetHeightOffset (float units) { vkq_vr_height_ofs = units; }
-@@ -6729,41 +7273,37 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -5039,41 +5583,37 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  	// hand. An empty hand's trigger is SUPPRESSED — never fire an invisible
  	// weapon — and the off-hand trigger falls back to jump when that hand is
  	// empty, so the layout does not lose a button just because you are carrying
@@ -650,7 +710,7 @@ index ddeb68cf..fce93e2e 100644
  	}
  
  	// Right stick click = recenter (hold-free: nothing else is on that click).
-@@ -6771,7 +7311,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -5081,7 +5621,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  	{
  		extern void VKQ_VR_Recenter (void);
  		VKQ_VR_Recenter ();
@@ -659,7 +719,7 @@ index ddeb68cf..fce93e2e 100644
  	}
  
  	// MOVE — same units and speed rule as IN_JoyMove, so a Sense stick and a
-@@ -6806,7 +7346,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -5116,7 +5656,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  			{
  				cl.viewangles[YAW] -= (rs[0] > 0.0f ? 1.0f : -1.0f) * vkqvr_snapturn.value;
  				snapArmed = 0;
@@ -668,7 +728,7 @@ index ddeb68cf..fce93e2e 100644
  			}
  			if (fabsf (rs[0]) < 0.4f)
  				snapArmed = 1;
-@@ -6849,7 +7389,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -5159,7 +5699,7 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  		{
  			VKQ_VR_CycleWeapon (rs[1] > 0.0f);
  			cycleArmed = 0;
@@ -677,7 +737,7 @@ index ddeb68cf..fce93e2e 100644
  		}
  		if (ay < (emptyHand ? 0.30f : fo))
  			cycleArmed = 1;
-@@ -7464,6 +8004,12 @@ void VKQ_VR_CrosshairDebugString (char *out, int len)
+@@ -5774,6 +6314,12 @@ void VKQ_VR_CrosshairDebugString (char *out, int len)
  // and stature stays correct on the way.
  // ---------------------------------------------------------------------------
  #define VKQ_VR_QUAKE_EYE_UNITS 46.0f // 24 hull mins + 22 view_ofs, above the floor
@@ -690,7 +750,7 @@ index ddeb68cf..fce93e2e 100644
  
  static float vkq_vr_standing_eye_m = 0.0f; // published by the shell each frame
  
-@@ -7493,14 +8039,42 @@ void VKQ_VR_UpdateEyeRise (void)
+@@ -5803,14 +6349,42 @@ void VKQ_VR_UpdateEyeRise (void)
  {
  	float  want, limit, dt;
  	double now;
@@ -734,7 +794,7 @@ index ddeb68cf..fce93e2e 100644
  	else
  		want = vkqvr_eyerise.value; // no tracked height yet: the measured default
  	want = CLAMP (-16.0f, want, 48.0f);
-@@ -7544,8 +8118,8 @@ void VKQ_VR_EyeHeightDebugString (char *out, int len)
+@@ -5854,8 +6428,8 @@ void VKQ_VR_EyeHeightDebugString (char *out, int len)
  	total = VKQ_VR_QUAKE_EYE_UNITS + vkq_vr_eye_rise + vkq_vr_height_ofs;
  	q_snprintf (
  		out, len,
@@ -745,7 +805,7 @@ index ddeb68cf..fce93e2e 100644
  		total / (vkq_vr_worldscale > 1.0f ? vkq_vr_worldscale : 39.37f), vkq_vr_eye_rise, vkq_vr_eye_rise_raw, vkq_vr_eye_rise_limit, vkq_vr_height_ofs);
  }
  
-@@ -7639,35 +8213,15 @@ static float  vkq_vr_hol_scale[2];
+@@ -5949,35 +6523,15 @@ static float  vkq_vr_hol_scale[2];
  static int	  vkq_vr_hol_live[2];
  
  static qboolean vkq_vr_immersive (void) { return vkqvr_style.value >= 0.5f; }
@@ -788,7 +848,7 @@ index ddeb68cf..fce93e2e 100644
  
  static const char *vkq_vr_weapon_modelname (int itembit)
  {
-@@ -7938,6 +8492,10 @@ void VKQ_VR_HudIcons (char *health, char *armour, char *ammo0, char *ammo1, int
+@@ -6248,6 +6802,10 @@ void VKQ_VR_HudIcons (char *health, char *armour, char *ammo0, char *ammo1, int
  }
  
  int VKQ_VR_HeldItem (int hand) { return vkq_vr_held_item_get (hand); }
@@ -799,7 +859,7 @@ index ddeb68cf..fce93e2e 100644
  int VKQ_VR_HolsterItem (int zone) { return (zone >= 0 && zone < 2) ? vkq_vr_holster_item[zone] : 0; }
  
  /*
-@@ -7960,6 +8518,9 @@ void VKQ_VR_CycleWeapon (qboolean next)
+@@ -6270,6 +6828,9 @@ void VKQ_VR_CycleWeapon (qboolean next)
  	if (!vkq_vr_immersive ())
  	{
  		in_impulse = next ? 10 : 12;
@@ -809,7 +869,7 @@ index ddeb68cf..fce93e2e 100644
  		return;
  	}
  	for (i = 0; i < 8; i++)
-@@ -7975,6 +8536,7 @@ void VKQ_VR_CycleWeapon (qboolean next)
+@@ -6285,6 +6846,7 @@ void VKQ_VR_CycleWeapon (qboolean next)
  			continue;
  		vkq_vr_held_item[hand] = cand;
  		in_impulse = vkq_vr_weapon_impulse (cand);
@@ -817,7 +877,7 @@ index ddeb68cf..fce93e2e 100644
  		vkq_vr_holster_note ("cycle -> imp%d (%s hand)", in_impulse, hand ? "right" : "left");
  		return;
  	}
-@@ -7997,7 +8559,7 @@ reads as "stowed" at a glance and nothing sticks into the player's leg.
+@@ -6307,7 +6869,7 @@ reads as "stowed" at a glance and nothing sticks into the player's leg.
  */
  int VKQ_VR_ExtraViewmodels (entity_t *out, int max)
  {
@@ -826,7 +886,7 @@ index ddeb68cf..fce93e2e 100644
  	int		  n = 0, z;
  	vkq_vr_hol_live[0] = vkq_vr_hol_live[1] = 0;
  	if (!vkq_vr_active || !vkq_vr_have || !vkq_vr_immersive () || max <= 0)
-@@ -8057,7 +8619,15 @@ int VKQ_VR_ExtraViewmodels (entity_t *out, int max)
+@@ -6367,7 +6929,15 @@ int VKQ_VR_ExtraViewmodels (entity_t *out, int max)
  		// Muzzle DOWN: the model's +x faces the floor and its up faces the way
  		// the body does, so the weapon hangs the way one hangs on a belt.
  		fwd[0] = 0.0f, fwd[1] = 0.0f, fwd[2] = -1.0f;
@@ -843,7 +903,7 @@ index ddeb68cf..fce93e2e 100644
  		right[2] = 0.0f;
  		if (VectorLength (right) < 0.01f)
  			right[0] = 1.0f, right[1] = 0.0f, right[2] = 0.0f;
-@@ -8073,7 +8643,7 @@ int VKQ_VR_ExtraViewmodels (entity_t *out, int max)
+@@ -6383,7 +6953,7 @@ int VKQ_VR_ExtraViewmodels (entity_t *out, int max)
  		// exact here and need no inference: pitch 90 (barrel down), yaw = the
  		// body yaw, roll 0 — which reproduces this basis by construction.
  		ang[PITCH] = 90.0f;
@@ -852,7 +912,7 @@ index ddeb68cf..fce93e2e 100644
  		ang[ROLL] = 0.0f;
  		// Holster scale: smaller than in the hand, so a stowed weapon reads as
  		// stowed and two of them do not collide with the player's own legs — but
-@@ -8191,25 +8761,35 @@ static void vkq_vr_zone_centre (int z, float out[3])
+@@ -6501,25 +7071,35 @@ static void vkq_vr_zone_centre (int z, float out[3])
  	// the same amount, because both read this function. +Z is BACK in the player
  	// frame, so a positive (forward) setting subtracts.
  	const float fwd = -CLAMP (-0.4f, vkqvr_holfwd.value, 0.4f) * ws;
@@ -894,7 +954,7 @@ index ddeb68cf..fce93e2e 100644
  }
  
  static float vkq_vr_zone_radius (int z)
-@@ -8306,6 +8886,7 @@ static void vkq_vr_grip_release_all (const char *why)
+@@ -6616,6 +7196,7 @@ static void vkq_vr_grip_release_all (const char *why)
  		if (vkq_vr_stowed)
  		{
  			in_impulse = vkq_vr_stowed;
@@ -902,7 +962,7 @@ index ddeb68cf..fce93e2e 100644
  			handedBack = vkq_vr_stowed;
  		}
  		vkq_vr_out = 1;
-@@ -8323,6 +8904,10 @@ static void vkq_vr_grip_release_all (const char *why)
+@@ -6633,6 +7214,10 @@ static void vkq_vr_grip_release_all (const char *why)
  
  void VKQ_VR_HolsterReset (void)
  {
@@ -913,7 +973,7 @@ index ddeb68cf..fce93e2e 100644
  	memset (vkq_vr_grip, 0, sizeof (vkq_vr_grip));
  	vkq_vr_grip[0].zoneAt = vkq_vr_grip[0].zoneNow = -1;
  	vkq_vr_grip[1].zoneAt = vkq_vr_grip[1].zoneNow = -1;
-@@ -8407,7 +8992,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6717,7 +7302,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  		{
  			if (zone >= 0)
  			{
@@ -922,7 +982,7 @@ index ddeb68cf..fce93e2e 100644
  				vkq_vr_holster_note ("%s hand at %s (%s)", hand ? "right" : "left", vkq_vr_zone_names[zone],
  					vkq_vr_holster_item[zone] ? "occupied" : "empty");
  			}
-@@ -8428,14 +9013,14 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6738,14 +7323,14 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  				// TAKE — unless the other hand already has that weapon out.
  				if (*slot == vkq_vr_held_item[hand ^ 1])
  				{
@@ -939,7 +999,7 @@ index ddeb68cf..fce93e2e 100644
  					vkq_vr_holster_note ("TAKE imp%d from %s -> %s hand", vkq_vr_weapon_impulse (vkq_vr_held_item[hand]), vkq_vr_zone_names[zone],
  						hand ? "right" : "left");
  				}
-@@ -8444,7 +9029,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6754,7 +7339,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  			{
  				*slot = held;
  				vkq_vr_held_item[hand] = 0;
@@ -948,7 +1008,7 @@ index ddeb68cf..fce93e2e 100644
  				vkq_vr_holster_note ("STOW imp%d into %s", vkq_vr_weapon_impulse (*slot), vkq_vr_zone_names[zone]);
  			}
  			else if (held && *slot)
-@@ -8452,7 +9037,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6762,7 +7347,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  				// SWAP (our addition to the user's spec — see VR-R4-NOTES).
  				if (*slot == vkq_vr_held_item[hand ^ 1])
  				{
@@ -957,7 +1017,7 @@ index ddeb68cf..fce93e2e 100644
  					vkq_vr_holster_note ("swap refused: imp%d already in the other hand", vkq_vr_weapon_impulse (*slot));
  				}
  				else
-@@ -8460,7 +9045,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6770,7 +7355,7 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  					int t = *slot;
  					*slot = held;
  					vkq_vr_held_item[hand] = t;
@@ -966,7 +1026,7 @@ index ddeb68cf..fce93e2e 100644
  					vkq_vr_holster_note ("SWAP %s: imp%d out, imp%d in", vkq_vr_zone_names[zone], vkq_vr_weapon_impulse (*slot),
  						vkq_vr_weapon_impulse (t));
  				}
-@@ -8476,10 +9061,27 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
+@@ -6786,10 +7371,27 @@ static void VKQ_VR_UpdateImmersiveV2 (double now, float on, float off)
  	// Keep the server consistent, silently. It always has an active weapon; if
  	// nothing is in the aim hand we simply do not draw one, and if the aim hand
  	// holds something the server does not, we ask for it.
@@ -995,7 +1055,7 @@ index ddeb68cf..fce93e2e 100644
  	}
  }
  
-@@ -8536,7 +9138,7 @@ static void VKQ_VR_UpdateHolsters (double now)
+@@ -6846,7 +7448,7 @@ static void VKQ_VR_UpdateHolsters (double now)
  		{
  			if (zone >= 0)
  			{
@@ -1004,7 +1064,7 @@ index ddeb68cf..fce93e2e 100644
  				vkq_vr_holster_note ("%s hand entered %s", hand == aim ? "aim" : "off", vkq_vr_zone_names[zone]);
  			}
  			g->zoneNow = zone;
-@@ -8563,7 +9165,8 @@ static void VKQ_VR_UpdateHolsters (double now)
+@@ -6873,7 +7475,8 @@ static void VKQ_VR_UpdateHolsters (double now)
  				// there is no reason for a gap.
  				const int imp = vkq_vr_zone_impulse (g->zoneAt);
  				in_impulse = imp;
@@ -1014,7 +1074,7 @@ index ddeb68cf..fce93e2e 100644
  				vkq_vr_holster_note ("select imp%d from %s (%.2fs)", imp, vkq_vr_zone_names[g->zoneAt], held);
  			}
  			g->zoneAt = -1;
-@@ -8576,7 +9179,7 @@ static void VKQ_VR_UpdateHolsters (double now)
+@@ -6886,7 +7489,7 @@ static void VKQ_VR_UpdateHolsters (double now)
  			{
  				vkq_vr_zone_set_impulse (g->zoneAt, imp);
  				g->assigned = 1;
@@ -1023,70 +1083,10 @@ index ddeb68cf..fce93e2e 100644
  				vkq_vr_holster_note ("ASSIGNED imp%d to %s", imp, vkq_vr_zone_names[g->zoneAt]);
  			}
  		}
-diff --git a/Quake/host_cmd.c b/Quake/host_cmd.c
-index 2f318106..600f2e44 100644
---- a/Quake/host_cmd.c
-+++ b/Quake/host_cmd.c
-@@ -1159,6 +1159,55 @@ Host_God_f
- Sets client to godmode
- ==================
- */
-+#ifdef VKQ_IOS
-+/*
-+==================
-+vkquake-ios overlay 0023 — R6 part C6: the Cheats rows read GROUND TRUTH.
-+
-+A settings switch that only remembers what it last sent is a lie the first time
-+anything else changes the state — a fresh level clears FL_GODMODE, an old save
-+restores it, and the console `god` command exists. The local server is always
-+in-process on this platform, so the flag on the player edict is readable
-+directly and the switch shows what the game IS rather than what the UI asked
-+for. The setter uses `god 1`/`god 0` (johnfitz's explicit form, right below)
-+rather than the bare toggle, so re-asserting can never invert the state.
-+==================
-+*/
-+static edict_t *VKQ_iOS_LocalPlayerEdict (void)
-+{
-+	if (!sv.active || !svs.clients || svs.maxclients < 1 || !svs.clients[0].active)
-+		return NULL;
-+	return svs.clients[0].edict;
-+}
-+
-+int VKQ_iOS_CheatsAvailable (void)
-+{
-+	// Cheats are refused in deathmatch by the engine itself; saying so up front
-+	// keeps the row from looking broken.
-+	return (VKQ_iOS_LocalPlayerEdict () != NULL && !deathmatch.value) ? 1 : 0;
-+}
-+
-+int VKQ_iOS_GodModeActive (void)
-+{
-+	edict_t *e = VKQ_iOS_LocalPlayerEdict ();
-+	return (e && ((int)e->v.flags & FL_GODMODE)) ? 1 : 0;
-+}
-+
-+void VKQ_iOS_SetGodMode (int on)
-+{
-+	if (!VKQ_iOS_CheatsAvailable ())
-+		return;
-+	Cbuf_AddText (on ? "god 1\n" : "god 0\n");
-+}
-+
-+// Which level is loaded, for the once-per-spawn re-assert. A fresh spawn clears
-+// FL_GODMODE, so a switch left ON has to say so again — but ONLY on a level
-+// change, never continuously: a player who types `god` in the console mid-level
-+// means it, and a tick that argued with them every frame would be a bug wearing
-+// a feature's clothes.
-+const char *VKQ_iOS_LevelName (void) { return sv.active ? sv.name : ""; }
-+#endif
-+
- static void Host_God_f (void)
- {
- 	if (cmd_source != src_client)
-diff --git a/Quake/sv_phys.c b/Quake/sv_phys.c
-index 49ba275b..5f3792a2 100644
---- a/Quake/sv_phys.c
-+++ b/Quake/sv_phys.c
+diff --git a/Quake/server/physics.c b/Quake/server/physics.c
+index 67e92425..36571bba 100644
+--- a/Quake/server/physics.c
++++ b/Quake/server/physics.c
 @@ -2338,6 +2338,210 @@ static void VKQ_VR_RestoreOrigin (edict_t *ent)
  	VectorCopy (vkq_vr_origin_backup, ent->v.origin);
  	vkq_vr_origin_shifted = 0;

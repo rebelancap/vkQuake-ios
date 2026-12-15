@@ -1,6 +1,6 @@
 /*
  * ios_download.m — vkquake-ios overlay 0028 (MP-DL1) shell services for the
- * missing-map downloader in Quake/cl_mapdl.c.
+ * missing-map downloader in Quake/client/cl_mapdl.c.
  *
  * THE CONTRACT, and why it is shaped like this:
  *
@@ -578,7 +578,7 @@ const char *VKQ_DL_CachesPath (void)
 }
 
 // ===========================================================================
-// overlay 0034 (MOD-DL) — services for Quake/cl_moddl.c, the missing MOD
+// overlay 0034 (MOD-DL) — services for Quake/client/cl_moddl.c, the missing MOD
 // CONTENT downloader. Same job contract as everything above: start, poll, read,
 // free; nothing here touches engine state.
 // ===========================================================================

@@ -53,11 +53,178 @@ empty space re-draws. Either style: a long grip hold in a zone reassigns
 it. Tracking loss or a menu releases everything and hands the weapon
 back, so nobody is ever left axe-locked.
 
-diff --git a/Quake/gl_vidsdl.c b/Quake/gl_vidsdl.c
-index d67982ee..e4cd63d1 100644
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -5652,6 +5652,68 @@ cvar_t vkqvr_gunscale = {"vkqvr_gunscale", "1", CVAR_NONE};
+diff --git a/Quake/client/view.c b/Quake/client/view.c
+index 461aaa84..6fd300d1 100644
+--- a/Quake/client/view.c
++++ b/Quake/client/view.c
+@@ -888,7 +888,13 @@ void V_CalcRefdef (void)
+ 	// Returns false with no controller tracked, and everything above stands:
+ 	// that is exactly R1, so a gamepad player sees no change.
+ 	{
++		extern void		VKQ_VR_UpdateEyeRise (void);
+ 		extern qboolean VKQ_VR_PlaceViewmodel (entity_t * v);
++		// overlay 0020 fix 1: the standing-eye rise is resolved HERE, where
++		// r_refdef.vieworg is final, and BEFORE the weapon is placed — the eyes,
++		// the hands, the viewmodel and the laser all read the same number for
++		// the frame, which is the only way they stay attached to one body.
++		VKQ_VR_UpdateEyeRise ();
+ 		VKQ_VR_PlaceViewmodel (view);
+ 	}
+ #endif
+diff --git a/Quake/renderer/particles.c b/Quake/renderer/particles.c
+index 3de0aa72..eaed9e49 100644
+--- a/Quake/renderer/particles.c
++++ b/Quake/renderer/particles.c
+@@ -1066,21 +1066,58 @@ texture's centre, which is solid white — so the ribbon is a clean constant
+ colour while the dot keeps the texture's soft round falloff.
+ ===============
+ */
++// How far a point on the beam is from the eye — the beam and the dot are
++// sized in ANGLE, not world units, so this is what they are scaled by.
++static float R_VRLaserEyeDist (const vec3_t p)
++{
++	vec3_t d;
++	VectorSubtract (p, r_origin, d);
++	return VectorLength (d);
++}
++
++// A perpendicular to `dir` that faces the eye at world point `p`, robust when
++// the two are parallel. THE bug that made R2's beam invisible: it built ONE
++// width axis from cross(dir, start - r_origin), and start - r_origin is the
++// eye-to-muzzle vector, which is nearly parallel to dir exactly when the player
++// sights along the barrel — so the ribbon collapsed precisely when it was being
++// looked at. Per-endpoint, with a real fallback, it cannot.
++static void R_VRLaserWidthAxis (const vec3_t dir, const vec3_t p, vec3_t out)
++{
++	vec3_t toEye;
++	VectorSubtract (p, r_origin, toEye);
++	CrossProduct (dir, toEye, out);
++	if (VectorLength (out) < 0.01f)
++	{
++		CrossProduct (dir, vup, out);
++		if (VectorLength (out) < 0.01f)
++			CrossProduct (dir, vright, out);
++	}
++	VectorNormalize (out);
++}
++
+ static void R_DrawVRLaserGeometry (cb_context_t *cbx)
+ {
+-	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal);
++	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal, int *hit);
+ 	extern cvar_t	vkqvr_laser;
+-	vec3_t			start, end, normal, dir, side, up2, a, b;
++	vec3_t			start, end, normal, dir, from, w0, w1, a, b, c, d;
+ 	basicvertex_t  *v;
+ 	VkBuffer		vbuf;
+ 	VkDeviceSize	voff;
+-	float			len, half;
+-	int				n = 0, i;
++	float			len, t, h0, h1;
++	int				n = 0, i, hit = 0;
+ 	const byte		beam_c[4] = {255, 40, 20, 255};
+ 	const byte		dot_c[4] = {255, 90, 40, 255};
+ 	const qboolean	want_beam = (vkqvr_laser.value < 1.5f);
+-
+-	if (!VKQ_VR_LaserSight (start, end, normal))
++	// Constant APPARENT thickness. R2 scaled the half-width by the TOTAL trace
++	// length (0.35 + len*0.0015), so a trace that escaped into the sky — and sky
++	// is not solid to this trace, see VKQ_VR_LaserSight — drew a quad 25 units
++	// wide starting at the muzzle: the red cone the user photographed. Sizing each
++	// end by ITS OWN distance from the eye makes the beam a constant sliver of
++	// arc instead, which is both correct and incapable of that failure.
++	const float		kHalfAngle = 0.0014f; // ~0.16 deg half-width
++	const float		kDotAngle = 0.0075f;  // the impact dot, likewise
++
++	if (!VKQ_VR_LaserSight (start, end, normal, &hit))
+ 		return;
+ 
+ 	VectorSubtract (end, start, dir);
+@@ -1089,14 +1126,6 @@ static void R_DrawVRLaserGeometry (cb_context_t *cbx)
+ 		return;
+ 	VectorScale (dir, 1.0f / len, dir);
+ 
+-	// Ribbon width: face the viewer by crossing the beam with the eye-to-beam
+-	// vector, so it reads as a line from every angle instead of vanishing edge-on.
+-	VectorSubtract (start, r_origin, side);
+-	CrossProduct (dir, side, up2);
+-	if (VectorLength (up2) < 0.001f)
+-		VectorCopy (vup, up2);
+-	VectorNormalize (up2);
+-
+ 	v = (basicvertex_t *)R_VertexAllocate (12 * sizeof (basicvertex_t), &vbuf, &voff);
+ 
+ #define VKQ_LASER_VERT(P, C)                                                                                                                                 \
+@@ -1111,34 +1140,47 @@ static void R_DrawVRLaserGeometry (cb_context_t *cbx)
+ 
+ 	if (want_beam)
+ 	{
+-		// Thickness grows a little with distance so the far end never falls below
+-		// a pixel — the same "keep it visible" hack the particles themselves use.
+-		half = 0.35f + len * 0.0015f;
+-		VectorMA (start, half, up2, a);
+-		VectorMA (start, -half, up2, b);
++		// Start the drawn ribbon at the point on the beam CLOSEST TO THE EYE
++		// (QuakeQuest's r_lasersight.c does exactly this) — everything nearer
++		// than that would smear across the near plane and paint the inside of
++		// the player's face. Then step a little further so the muzzle end never
++		// clips.
++		t = (DotProduct (r_origin, dir) - DotProduct (start, dir)) / len;
++		t = CLAMP (0.0f, t, 1.0f);
++		VectorMA (start, t * len + 6.0f, dir, from);
++		if (DotProduct (from, dir) >= DotProduct (end, dir) - 1.0f)
++			VectorMA (start, t * len, dir, from); // very short trace: keep what we can
++
++		h0 = q_max (0.05f, kHalfAngle * R_VRLaserEyeDist (from));
++		h1 = q_max (0.05f, kHalfAngle * R_VRLaserEyeDist (end));
++		R_VRLaserWidthAxis (dir, from, w0);
++		R_VRLaserWidthAxis (dir, end, w1);
++		VectorMA (from, h0, w0, a);
++		VectorMA (from, -h0, w0, b);
++		VectorMA (end, -h1, w1, c);
++		VectorMA (end, h1, w1, d);
+ 		VKQ_LASER_VERT (a, beam_c);
+ 		VKQ_LASER_VERT (b, beam_c);
+-		VectorMA (end, -half, up2, a);
+-		VKQ_LASER_VERT (a, beam_c);
+-		VectorMA (start, half, up2, a);
+-		VKQ_LASER_VERT (a, beam_c);
+-		VectorMA (end, -half, up2, a);
+-		VKQ_LASER_VERT (a, beam_c);
+-		VectorMA (end, half, up2, a);
++		VKQ_LASER_VERT (c, beam_c);
+ 		VKQ_LASER_VERT (a, beam_c);
++		VKQ_LASER_VERT (c, beam_c);
++		VKQ_LASER_VERT (d, beam_c);
+ 	}
+ 
+-	// The impact dot, nudged off the surface so it does not z-fight the wall.
++	// The impact dot — only when the ray actually HIT something. R2 drew it
++	// unconditionally, which put a dot 8192 units away (i.e. nowhere) whenever
++	// the trace ran off into the sky.
++	if (hit)
+ 	{
+-		vec3_t c;
+-		float  r = 1.6f + len * 0.004f;
+-		VectorMA (end, 0.5f, normal, c);
++		vec3_t ctr;
++		float  r = q_max (0.4f, kDotAngle * R_VRLaserEyeDist (end));
++		VectorMA (end, 0.5f, normal, ctr);
+ 		for (i = 0; i < 6; i++)
+ 		{
+ 			static const float qx[6] = {-1, 1, 1, -1, 1, -1};
+ 			static const float qy[6] = {-1, -1, 1, -1, 1, 1};
+ 			vec3_t			   p;
+-			VectorMA (c, qx[i] * r, vright, p);
++			VectorMA (ctr, qx[i] * r, vright, p);
+ 			VectorMA (p, qy[i] * r, vup, p);
+ 			v[n].position[0] = p[0], v[n].position[1] = p[1], v[n].position[2] = p[2];
+ 			v[n].texcoord[0] = (qx[i] + 1.0f) * 0.5f;
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index 9eb0cf1f..afce53e8 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -3962,6 +3962,68 @@ cvar_t vkqvr_gunscale = {"vkqvr_gunscale", "1", CVAR_NONE};
  cvar_t vkqvr_flashscale = {"vkqvr_flashscale", "0.5", CVAR_NONE};
  cvar_t vkqvr_weapon = {"vkqvr_weapon", "1", CVAR_NONE}; // draw the viewmodel at the hand
  
@@ -126,7 +293,7 @@ index d67982ee..e4cd63d1 100644
  void VKQ_VR_RegisterCvars (void)
  {
  	Cvar_RegisterVariable (&vkqvr_aimhand);
-@@ -5669,6 +5731,31 @@ void VKQ_VR_RegisterCvars (void)
+@@ -3979,6 +4041,31 @@ void VKQ_VR_RegisterCvars (void)
  	Cvar_RegisterVariable (&vkqvr_gunscale);
  	Cvar_RegisterVariable (&vkqvr_flashscale);
  	Cvar_RegisterVariable (&vkqvr_weapon);
@@ -158,7 +325,7 @@ index d67982ee..e4cd63d1 100644
  }
  
  // cl_input.c's button state and impulse latch: globals with no header, because
-@@ -5685,13 +5772,40 @@ int		 VKQ_VR_AimHandTracked (void);
+@@ -3995,13 +4082,40 @@ int		 VKQ_VR_AimHandTracked (void);
  void	 VKQ_VR_AimAngles (float out[3]);
  float	 VKQ_VR_WeaponMuzzle (void);
  qboolean VKQ_VR_MuzzleWorld (vec3_t org, vec3_t fwd);
@@ -199,7 +366,7 @@ index d67982ee..e4cd63d1 100644
  // Whether the Sense path is currently driving the shared attack/jump buttons.
  // Latched so that losing the controllers releases them exactly ONCE instead of
  // fighting the gamepad for them every frame.
-@@ -5877,7 +5991,14 @@ void VKQ_VR_ComposeView (int eye, float out[16])
+@@ -4187,7 +4301,14 @@ void VKQ_VR_ComposeView (int eye, float out[16])
  	MatrixMultiply (base, rot);
  	RotationMatrix (rot, VKQ_VR_DEG2RAD (-vkq_vr_body_yaw), 0.0f, 0.0f, 1.0f);
  	MatrixMultiply (base, rot);
@@ -215,7 +382,7 @@ index d67982ee..e4cd63d1 100644
  	MatrixMultiply (base, trans);
  
  	memcpy (out, vkq_vr_cur[eye & 1].eye_from_player, 16 * sizeof (float));
-@@ -5941,6 +6062,22 @@ void VKQ_VR_ApplyHeadAim (void)
+@@ -4251,6 +4372,22 @@ void VKQ_VR_ApplyHeadAim (void)
  		cl.viewangles[YAW] = anglemod (vkq_vr_body_yaw + vkq_vr_head_yaw);
  		cl.viewangles[ROLL] = 0.0f;
  	}
@@ -238,7 +405,7 @@ index d67982ee..e4cd63d1 100644
  	last_sent = cl.viewangles[YAW];
  }
  
-@@ -6036,20 +6173,44 @@ static void vkq_vr_player_to_world_dir (const float *v, vec3_t out)
+@@ -4346,20 +4483,44 @@ static void vkq_vr_player_to_world_dir (const float *v, vec3_t out)
  }
  
  // The player frame's origin in Quake world: the body's eye point, i.e. exactly
@@ -291,7 +458,7 @@ index d67982ee..e4cd63d1 100644
  {
  	const vkq_vr_hand_t *h;
  	vec3_t				 f, r, u, o;
-@@ -6072,7 +6233,7 @@ static qboolean vkq_vr_hand_world (int hand, qboolean grip, vec3_t org, vec3_t f
+@@ -4382,7 +4543,7 @@ static qboolean vkq_vr_hand_world (int hand, qboolean grip, vec3_t org, vec3_t f
  		VectorAdd (o, wp, org);
  	}
  
@@ -300,7 +467,7 @@ index d67982ee..e4cd63d1 100644
  	{
  		// Rotate the hand basis about its own axes: pitch about right, yaw about
  		// up, roll about forward. Order pitch -> yaw -> roll, so the pitch knob
-@@ -6107,7 +6268,13 @@ static qboolean vkq_vr_hand_world (int hand, qboolean grip, vec3_t org, vec3_t f
+@@ -4417,7 +4578,13 @@ static qboolean vkq_vr_hand_world (int hand, qboolean grip, vec3_t org, vec3_t f
  		}
  		VectorCopy (nr, r);
  		VectorCopy (nu, u);
@@ -315,7 +482,7 @@ index d67982ee..e4cd63d1 100644
  		VectorMA (org, vkqvr_gunfwd.value, f, org);
  		VectorMA (org, vkqvr_gunright.value, r, org);
  		VectorMA (org, vkqvr_gunup.value, u, org);
-@@ -6134,34 +6301,39 @@ static void vkq_vr_angles_from_basis (const vec3_t fwd, const vec3_t right, cons
+@@ -4444,34 +4611,39 @@ static void vkq_vr_angles_from_basis (const vec3_t fwd, const vec3_t right, cons
  	out[ROLL] = (float)(atan2 (-right[2], up[2]) * 180.0 / M_PI);
  }
  
@@ -366,7 +533,7 @@ index d67982ee..e4cd63d1 100644
  // --- input (charter A10's fixed layout) --------------------------------------
  static float vkq_vr_stick_axis (float v)
  {
-@@ -6274,6 +6446,10 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -4584,6 +4756,10 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  				vkq_vr_owned_buttons = 0;
  				vkq_vr_hold (&in_attack, false);
  				vkq_vr_hold (&in_jump, false);
@@ -377,7 +544,7 @@ index d67982ee..e4cd63d1 100644
  			}
  			return;
  		}
-@@ -6328,6 +6504,9 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -4638,6 +4814,9 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  		// Nothing below this line may reach gameplay while a menu is up.
  		vkq_vr_hold (&in_attack, false);
  		vkq_vr_hold (&in_jump, false);
@@ -387,7 +554,7 @@ index d67982ee..e4cd63d1 100644
  		return;
  	}
  
-@@ -6398,6 +6577,11 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
+@@ -4708,6 +4887,11 @@ void VKQ_VR_ApplyHandInput (usercmd_t *cmd)
  	}
  	if (fabsf (rs[1]) < 0.4f)
  		cycleArmed = 1;
@@ -399,7 +566,7 @@ index d67982ee..e4cd63d1 100644
  	(void)ry;
  	(void)rOff;
  	(void)pOff;
-@@ -6423,7 +6607,7 @@ void VKQ_VR_ApplyMoveDir (usercmd_t *cmd)
+@@ -4733,7 +4917,7 @@ void VKQ_VR_ApplyMoveDir (usercmd_t *cmd)
  		return; // aim-hand relative: the server already uses the aim yaw
  	if (mode == 2)
  	{
@@ -408,7 +575,7 @@ index d67982ee..e4cd63d1 100644
  			return;
  		ref = (float)(atan2 (fwd[1], fwd[0]) * 180.0 / M_PI);
  	}
-@@ -6447,26 +6631,78 @@ void VKQ_VR_ApplyMoveDir (usercmd_t *cmd)
+@@ -4757,26 +4941,78 @@ void VKQ_VR_ApplyMoveDir (usercmd_t *cmd)
  }
  
  // --- weapon at the hand (charter A8) -----------------------------------------
@@ -497,7 +664,7 @@ index d67982ee..e4cd63d1 100644
  	const int				  w = cl.stats[STAT_ACTIVEWEAPON];
  	size_t					  i;
  	for (i = 0; i < sizeof (vkq_vr_guns) / sizeof (vkq_vr_guns[0]); i++)
-@@ -6475,36 +6711,74 @@ static const vkq_vr_gun_t *vkq_vr_gun_entry (void)
+@@ -4785,36 +5021,74 @@ static const vkq_vr_gun_t *vkq_vr_gun_entry (void)
  	return &def;
  }
  
@@ -583,7 +750,7 @@ index d67982ee..e4cd63d1 100644
  	vkq_vr_angles_from_basis (fwd, right, up, ang);
  	VectorMA (org, g->fwd, fwd, org);
  	VectorMA (org, g->right, right, org);
-@@ -6513,7 +6787,7 @@ qboolean VKQ_VR_PlaceViewmodel (entity_t *view)
+@@ -4823,7 +5097,7 @@ qboolean VKQ_VR_PlaceViewmodel (entity_t *view)
  	VectorCopy (org, view->origin);
  	// Entity pitch is stored backwards from view angles (V_CalcRefdef's own
  	// comment, and what CalcGunAngle does to this same entity).
@@ -592,7 +759,7 @@ index d67982ee..e4cd63d1 100644
  	view->angles[YAW] = ang[YAW];
  	view->angles[ROLL] = ang[ROLL];
  	view->netstate.scale = (byte)ENTSCALE_ENCODE (g->scale * vkqvr_gunscale.value);
-@@ -6560,18 +6834,513 @@ void VKQ_VR_AimDebugString (char *out, int len)
+@@ -4870,18 +5144,513 @@ void VKQ_VR_AimDebugString (char *out, int len)
  		VKQ_VR_HandsTracked ());
  }
  
@@ -1109,159 +1276,10 @@ index d67982ee..e4cd63d1 100644
 +}
 +
  #endif
-diff --git a/Quake/r_part.c b/Quake/r_part.c
-index ed1a7a14..dc8e46d0 100644
---- a/Quake/r_part.c
-+++ b/Quake/r_part.c
-@@ -1063,21 +1063,58 @@ texture's centre, which is solid white — so the ribbon is a clean constant
- colour while the dot keeps the texture's soft round falloff.
- ===============
- */
-+// How far a point on the beam is from the eye — the beam and the dot are
-+// sized in ANGLE, not world units, so this is what they are scaled by.
-+static float R_VRLaserEyeDist (const vec3_t p)
-+{
-+	vec3_t d;
-+	VectorSubtract (p, r_origin, d);
-+	return VectorLength (d);
-+}
-+
-+// A perpendicular to `dir` that faces the eye at world point `p`, robust when
-+// the two are parallel. THE bug that made R2's beam invisible: it built ONE
-+// width axis from cross(dir, start - r_origin), and start - r_origin is the
-+// eye-to-muzzle vector, which is nearly parallel to dir exactly when the player
-+// sights along the barrel — so the ribbon collapsed precisely when it was being
-+// looked at. Per-endpoint, with a real fallback, it cannot.
-+static void R_VRLaserWidthAxis (const vec3_t dir, const vec3_t p, vec3_t out)
-+{
-+	vec3_t toEye;
-+	VectorSubtract (p, r_origin, toEye);
-+	CrossProduct (dir, toEye, out);
-+	if (VectorLength (out) < 0.01f)
-+	{
-+		CrossProduct (dir, vup, out);
-+		if (VectorLength (out) < 0.01f)
-+			CrossProduct (dir, vright, out);
-+	}
-+	VectorNormalize (out);
-+}
-+
- static void R_DrawVRLaserGeometry (cb_context_t *cbx)
- {
--	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal);
-+	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal, int *hit);
- 	extern cvar_t	vkqvr_laser;
--	vec3_t			start, end, normal, dir, side, up2, a, b;
-+	vec3_t			start, end, normal, dir, from, w0, w1, a, b, c, d;
- 	basicvertex_t  *v;
- 	VkBuffer		vbuf;
- 	VkDeviceSize	voff;
--	float			len, half;
--	int				n = 0, i;
-+	float			len, t, h0, h1;
-+	int				n = 0, i, hit = 0;
- 	const byte		beam_c[4] = {255, 40, 20, 255};
- 	const byte		dot_c[4] = {255, 90, 40, 255};
- 	const qboolean	want_beam = (vkqvr_laser.value < 1.5f);
--
--	if (!VKQ_VR_LaserSight (start, end, normal))
-+	// Constant APPARENT thickness. R2 scaled the half-width by the TOTAL trace
-+	// length (0.35 + len*0.0015), so a trace that escaped into the sky — and sky
-+	// is not solid to this trace, see VKQ_VR_LaserSight — drew a quad 25 units
-+	// wide starting at the muzzle: the red cone the user photographed. Sizing each
-+	// end by ITS OWN distance from the eye makes the beam a constant sliver of
-+	// arc instead, which is both correct and incapable of that failure.
-+	const float		kHalfAngle = 0.0014f; // ~0.16 deg half-width
-+	const float		kDotAngle = 0.0075f;  // the impact dot, likewise
-+
-+	if (!VKQ_VR_LaserSight (start, end, normal, &hit))
- 		return;
- 
- 	VectorSubtract (end, start, dir);
-@@ -1086,14 +1123,6 @@ static void R_DrawVRLaserGeometry (cb_context_t *cbx)
- 		return;
- 	VectorScale (dir, 1.0f / len, dir);
- 
--	// Ribbon width: face the viewer by crossing the beam with the eye-to-beam
--	// vector, so it reads as a line from every angle instead of vanishing edge-on.
--	VectorSubtract (start, r_origin, side);
--	CrossProduct (dir, side, up2);
--	if (VectorLength (up2) < 0.001f)
--		VectorCopy (vup, up2);
--	VectorNormalize (up2);
--
- 	v = (basicvertex_t *)R_VertexAllocate (12 * sizeof (basicvertex_t), &vbuf, &voff);
- 
- #define VKQ_LASER_VERT(P, C)                                                                                                                                 \
-@@ -1108,34 +1137,47 @@ static void R_DrawVRLaserGeometry (cb_context_t *cbx)
- 
- 	if (want_beam)
- 	{
--		// Thickness grows a little with distance so the far end never falls below
--		// a pixel — the same "keep it visible" hack the particles themselves use.
--		half = 0.35f + len * 0.0015f;
--		VectorMA (start, half, up2, a);
--		VectorMA (start, -half, up2, b);
-+		// Start the drawn ribbon at the point on the beam CLOSEST TO THE EYE
-+		// (QuakeQuest's r_lasersight.c does exactly this) — everything nearer
-+		// than that would smear across the near plane and paint the inside of
-+		// the player's face. Then step a little further so the muzzle end never
-+		// clips.
-+		t = (DotProduct (r_origin, dir) - DotProduct (start, dir)) / len;
-+		t = CLAMP (0.0f, t, 1.0f);
-+		VectorMA (start, t * len + 6.0f, dir, from);
-+		if (DotProduct (from, dir) >= DotProduct (end, dir) - 1.0f)
-+			VectorMA (start, t * len, dir, from); // very short trace: keep what we can
-+
-+		h0 = q_max (0.05f, kHalfAngle * R_VRLaserEyeDist (from));
-+		h1 = q_max (0.05f, kHalfAngle * R_VRLaserEyeDist (end));
-+		R_VRLaserWidthAxis (dir, from, w0);
-+		R_VRLaserWidthAxis (dir, end, w1);
-+		VectorMA (from, h0, w0, a);
-+		VectorMA (from, -h0, w0, b);
-+		VectorMA (end, -h1, w1, c);
-+		VectorMA (end, h1, w1, d);
- 		VKQ_LASER_VERT (a, beam_c);
- 		VKQ_LASER_VERT (b, beam_c);
--		VectorMA (end, -half, up2, a);
--		VKQ_LASER_VERT (a, beam_c);
--		VectorMA (start, half, up2, a);
--		VKQ_LASER_VERT (a, beam_c);
--		VectorMA (end, -half, up2, a);
--		VKQ_LASER_VERT (a, beam_c);
--		VectorMA (end, half, up2, a);
-+		VKQ_LASER_VERT (c, beam_c);
- 		VKQ_LASER_VERT (a, beam_c);
-+		VKQ_LASER_VERT (c, beam_c);
-+		VKQ_LASER_VERT (d, beam_c);
- 	}
- 
--	// The impact dot, nudged off the surface so it does not z-fight the wall.
-+	// The impact dot — only when the ray actually HIT something. R2 drew it
-+	// unconditionally, which put a dot 8192 units away (i.e. nowhere) whenever
-+	// the trace ran off into the sky.
-+	if (hit)
- 	{
--		vec3_t c;
--		float  r = 1.6f + len * 0.004f;
--		VectorMA (end, 0.5f, normal, c);
-+		vec3_t ctr;
-+		float  r = q_max (0.4f, kDotAngle * R_VRLaserEyeDist (end));
-+		VectorMA (end, 0.5f, normal, ctr);
- 		for (i = 0; i < 6; i++)
- 		{
- 			static const float qx[6] = {-1, 1, 1, -1, 1, -1};
- 			static const float qy[6] = {-1, -1, 1, -1, 1, 1};
- 			vec3_t			   p;
--			VectorMA (c, qx[i] * r, vright, p);
-+			VectorMA (ctr, qx[i] * r, vright, p);
- 			VectorMA (p, qy[i] * r, vup, p);
- 			v[n].position[0] = p[0], v[n].position[1] = p[1], v[n].position[2] = p[2];
- 			v[n].texcoord[0] = (qx[i] + 1.0f) * 0.5f;
-diff --git a/Quake/sv_phys.c b/Quake/sv_phys.c
-index 784a8ac0..49ba275b 100644
---- a/Quake/sv_phys.c
-+++ b/Quake/sv_phys.c
+diff --git a/Quake/server/physics.c b/Quake/server/physics.c
+index e047b795..67e92425 100644
+--- a/Quake/server/physics.c
++++ b/Quake/server/physics.c
 @@ -2226,6 +2226,119 @@ static void SV_Physics_ClientWalk (edict_t *ent, sv_client_move_frame_t *move_fr
  		VectorCopy (ent->v.velocity, move_velocity);
  	SV_WalkMove (ent, move_frame, move_velocity);
@@ -1422,21 +1440,3 @@ index 784a8ac0..49ba275b 100644
  
  	forceunderwater = !wasunderwater && ent->v.waterlevel >= 3;
  	if (forceunderwater != ent->forcewater)
-diff --git a/Quake/view.c b/Quake/view.c
-index 461aaa84..6fd300d1 100644
---- a/Quake/view.c
-+++ b/Quake/view.c
-@@ -888,7 +888,13 @@ void V_CalcRefdef (void)
- 	// Returns false with no controller tracked, and everything above stands:
- 	// that is exactly R1, so a gamepad player sees no change.
- 	{
-+		extern void		VKQ_VR_UpdateEyeRise (void);
- 		extern qboolean VKQ_VR_PlaceViewmodel (entity_t * v);
-+		// overlay 0020 fix 1: the standing-eye rise is resolved HERE, where
-+		// r_refdef.vieworg is final, and BEFORE the weapon is placed — the eyes,
-+		// the hands, the viewmodel and the laser all read the same number for
-+		// the frame, which is the only way they stay attached to one body.
-+		VKQ_VR_UpdateEyeRise ();
- 		VKQ_VR_PlaceViewmodel (view);
- 	}
- #endif

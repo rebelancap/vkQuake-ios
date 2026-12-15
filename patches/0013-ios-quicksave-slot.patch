@@ -9,11 +9,11 @@ menu chrome, which do the same teardown the menu's own load path does, and
 VKQ_iOS_QuickSaveAvailable() so the shell only offers them from the first
 main menu of a live single-player game.
 
-diff --git a/Quake/menu.c b/Quake/menu.c
-index 43b3f9e9..fde2b2b2 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -66,6 +66,9 @@ static void M_Help_Draw (cb_context_t *cbx);
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index 02cf4b8a..f43bdc2c 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -64,6 +64,9 @@ static void M_Help_Draw (cb_context_t *cbx);
  static void M_Quit_Draw (cb_context_t *cbx);
  
  static void M_Main_Key (int key);
@@ -23,7 +23,7 @@ index 43b3f9e9..fde2b2b2 100644
  static void M_SinglePlayer_Key (int key);
  static void M_Load_Key (int key);
  static void M_Save_Key (int key);
-@@ -769,6 +772,13 @@ void M_Menu_Main_f (void)
+@@ -929,6 +932,13 @@ void M_Menu_Main_f (void)
  	IN_DeactivateForMenu ();
  	key_dest = key_menu;
  	m_state = m_main;
@@ -37,7 +37,7 @@ index 43b3f9e9..fde2b2b2 100644
  }
  
  static qpic_t *Get_Menu2 ()
-@@ -1146,6 +1156,46 @@ static void M_PrintSavegame (cb_context_t *cbx, int x, int y, const char *commen
+@@ -1300,6 +1310,46 @@ static void M_PrintSavegame (cb_context_t *cbx, int x, int y, const char *commen
  		M_Print (cbx, x + SAVEGAME_LEVEL_LENGTH * CHARACTER_SIZE, y, comment + SAVEGAME_LEVEL_LENGTH);
  }
  
@@ -84,7 +84,7 @@ index 43b3f9e9..fde2b2b2 100644
  static void M_Menu_Load_f (void)
  {
  	M_MenuChanged ();
-@@ -5418,6 +5468,10 @@ void M_Init (void)
+@@ -4824,6 +4874,10 @@ void M_Init (void)
  	Cmd_AddCommand ("menu_load", M_Menu_Load_f);
  	Cmd_AddCommand ("menu_save", M_Menu_Save_f);
  	Cmd_AddCommand ("menu_maps", M_Menu_Maps_Cmd_f);

@@ -1,6 +1,8 @@
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
-@@ -253,7 +253,7 @@
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index e6ea799d..a95472f4 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
+@@ -253,7 +253,7 @@ void IN_Activate (void)
  	if (no_mouse)
  		return;
  
@@ -9,7 +11,7 @@
  	{
  		// Work around https://github.com/sezero/quakespasm/issues/48
  		int width, height;
-@@ -360,9 +360,75 @@
+@@ -360,9 +360,75 @@ void IN_HideCursor ()
  // keyboard and feeds characters back via VKQ_TouchChar / VKQ_TouchKey.
  extern void VKQ_iOS_SetTextActive (int active);
  static void IN_TouchLook_f (void); // defined with the touch bridge below
@@ -85,7 +87,7 @@
  // Shell still uses this to position SDL's view-shift when the native keyboard shows.
  void VKQ_iOS_SetTextInputRect (int x, int y, int w, int h)
  {
-@@ -392,24 +458,34 @@
+@@ -392,24 +458,34 @@ void IN_Init (void)
  #endif
  
  #ifdef VKQ_IOS
@@ -125,9 +127,29 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
-@@ -298,6 +298,16 @@
+@@ -457,7 +533,7 @@ void IN_Init (void)
+ 
+ 	IN_Activate ();
+ 	IN_StartupJoystick ();
+-#if defined(__APPLE__) && defined(USE_SDL3)
++#if defined(__APPLE__) && defined(USE_SDL3) && !defined(VKQ_IOS) // in_mac.m is macOS-only; iOS mouse is SDL GCMouse (0032/0040)
+ 	if (!no_mouse)
+ 		IN_InitMacRawMouse ();
+ #endif
+@@ -465,7 +541,7 @@ void IN_Init (void)
+ 
+ void IN_Shutdown (void)
+ {
+-#if defined(__APPLE__) && defined(USE_SDL3)
++#if defined(__APPLE__) && defined(USE_SDL3) && !defined(VKQ_IOS)
+ 	IN_ShutdownMacRawMouse ();
+ #endif
+ 	IN_Deactivate (true);
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 7a757f77..c3b6b5b6 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
+@@ -298,6 +298,16 @@ void IN_SendKeyEvents (void)
  		case SDL_EVENT_FINGER_DOWN:
  		case SDL_EVENT_FINGER_MOTION:
  		case SDL_EVENT_FINGER_UP:
@@ -144,11 +166,19 @@
  			M_TouchEvent (
  				event.tfinger.x * (float)glwidth, event.tfinger.y * (float)glheight,
  				(event.type == SDL_EVENT_FINGER_DOWN) ? 0 : ((event.type == SDL_EVENT_FINGER_MOTION) ? 1 : 2));
-@@ -375,7 +385,23 @@
- 			int x, y;
+@@ -363,7 +373,7 @@ void IN_SendKeyEvents (void)
+ 	}
+ }
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(VKQ_IOS) // macOS raw mouse (in_mac.m); iOS mouse is SDL GCMouse (0032/0040)
+ static SDL_AtomicInt ignoring_mouse_events;
+ #endif
+ 
+@@ -380,6 +390,22 @@ static bool SDLCALL IN_FilterMouseEvents (const SDL_Event *event)
  			IN_ScaleMouseCoords (event->motion.x, event->motion.y, &x, &y);
  			Con_Mousemove (x, y);
-+		}
+ 		}
 +#ifdef VKQ_IOS
 +		// Issue #6: a hardware mouse in the menus. With the pointer unlocked
 +		// (IN_DeactivateForMenu) SDL delivers the iPad pointer's ABSOLUTE position
@@ -163,14 +193,52 @@
 +			int			x, y;
 +			IN_ScaleMouseCoords (event->motion.x, event->motion.y, &x, &y);
 +			M_MouseHover ((float)x, (float)y);
- 		}
++		}
 +#endif
  		return false;
  	}
  
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -5776,6 +5776,23 @@
+@@ -391,7 +417,7 @@ static bool SDLCALL IN_SDL_IgnoreMouseEvents (void *userdata, SDL_Event *event)
+ 	return IN_FilterMouseEvents (event);
+ }
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(VKQ_IOS)
+ qboolean IN_MouseEventsIgnored (void)
+ {
+ 	return SDL_GetAtomicInt (&ignoring_mouse_events) != 0;
+@@ -409,7 +435,7 @@ static bool SDLCALL IN_SDL_FilterMouseEvents (void *userdata, SDL_Event *event)
+ 
+ void IN_BeginIgnoringMouseEvents (void)
+ {
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(VKQ_IOS)
+ 	SDL_SetAtomicInt (&ignoring_mouse_events, 1);
+ #endif
+ 	SDL_EventFilter currentFilter = NULL;
+@@ -418,7 +444,7 @@ void IN_BeginIgnoringMouseEvents (void)
+ 
+ 	if (currentFilter != IN_SDL_FilterMouseEvents)
+ 		SDL_SetEventFilter (IN_SDL_FilterMouseEvents, NULL);
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(VKQ_IOS)
+ 	else
+ 		SDL_FilterEvents (IN_SDL_IgnoreMouseEvents, NULL);
+ #endif
+@@ -426,7 +452,7 @@ void IN_BeginIgnoringMouseEvents (void)
+ 
+ void IN_EndIgnoringMouseEvents (void)
+ {
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !defined(VKQ_IOS)
+ 	SDL_EventFilter currentFilter = NULL;
+ 	void		   *currentUserdata = NULL;
+ 	SDL_SetAtomicInt (&ignoring_mouse_events, 0);
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index 26431c4b..cb8ce19c 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -5183,6 +5183,23 @@ void M_TouchEvent (float px, float py, int phase)
  	}
  }
  

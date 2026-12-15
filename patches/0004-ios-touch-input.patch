@@ -1,7 +1,7 @@
-diff --git a/Quake/in_sdl.c b/Quake/in_sdl.c
-index 5123918c..9852bacd 100644
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index 09fe9d88..b1ef9a1c 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
 @@ -352,15 +352,59 @@ void IN_HideCursor ()
  #endif
  }
@@ -62,7 +62,7 @@ index 5123918c..9852bacd 100644
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
  		no_mouse = true;
-@@ -754,6 +798,25 @@ void IN_JoyMove (usercmd_t *cmd)
+@@ -761,6 +805,25 @@ void IN_JoyMove (usercmd_t *cmd)
  		lookRaw = temp;
  	}
  
@@ -88,7 +88,7 @@ index 5123918c..9852bacd 100644
  	moveDeadzone = IN_ApplyDeadzone (moveRaw, joy_deadzone_move.value, joy_outer_threshold_move.value);
  	lookDeadzone = IN_ApplyDeadzone (lookRaw, joy_deadzone_look.value, joy_outer_threshold_look.value);
  
-@@ -924,6 +987,73 @@ void IN_MouseMove (usercmd_t *cmd)
+@@ -931,6 +994,73 @@ void IN_MouseMove (usercmd_t *cmd)
  	}
  }
  
@@ -162,7 +162,7 @@ index 5123918c..9852bacd 100644
  void IN_Move (usercmd_t *cmd)
  {
  	// We only want the latest joystick movements
-@@ -934,6 +1064,9 @@ void IN_Move (usercmd_t *cmd)
+@@ -941,6 +1071,9 @@ void IN_Move (usercmd_t *cmd)
  	IN_JoyMove (cmd);
  	IN_GyroMove ();
  	IN_MouseMove (cmd);
@@ -172,7 +172,7 @@ index 5123918c..9852bacd 100644
  }
  
  void IN_ClearStates (void) {}
-@@ -946,17 +1079,13 @@ void IN_UpdateInputMode (void)
+@@ -953,17 +1086,13 @@ void IN_UpdateInputMode (void)
  		textmode = want_textmode;
  		if (in_debugkeys.value)
  			Con_Printf ("SDL_EnableUNICODE %d time: %g\n", textmode, Sys_DoubleTime ());

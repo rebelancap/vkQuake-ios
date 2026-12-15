@@ -9,11 +9,11 @@ con_linewidth shrinks by the inset, so wrapped text and the version string end
 clear of it. iPhone only (VKQ_IOS and not VKQ_VISIONOS); menus and HUD are
 untouched. Applies on top of 0030.
 
-diff --git a/Quake/console.c b/Quake/console.c
-index af368397..8287fb4a 100644
---- a/Quake/console.c
-+++ b/Quake/console.c
-@@ -38,6 +38,48 @@ extern qboolean keydown[256];
+diff --git a/Quake/core/console.c b/Quake/core/console.c
+index 6d662e78..eb4bb967 100644
+--- a/Quake/core/console.c
++++ b/Quake/core/console.c
+@@ -37,6 +37,48 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  
  int con_linewidth;
  
@@ -62,7 +62,7 @@ index af368397..8287fb4a 100644
  float con_cursorspeed = 4;
  
  #define CON_TEXTSIZE (1024 * 1024) // ericw -- was 65536. johnfitz -- new default size
-@@ -211,7 +253,7 @@ static qboolean Con_CanvasToOffset (int x, int y, conofs_t *ofs, contest_t testm
+@@ -210,7 +252,7 @@ static qboolean Con_CanvasToOffset (int x, int y, conofs_t *ofs, contest_t testm
  	y >>= 3;
  
  	// apply margins and scrolling
@@ -71,7 +71,7 @@ index af368397..8287fb4a 100644
  	y -= 2;
  
  	if (testmode == CT_INSIDE)
-@@ -972,7 +1014,7 @@ void Con_CheckResize (void)
+@@ -971,7 +1013,7 @@ void Con_CheckResize (void)
  	int	  i, j, width, oldwidth, oldtotallines, numlines, numchars;
  	char *tbuf; // johnfitz -- tbuf no longer a static array
  
@@ -80,7 +80,7 @@ index af368397..8287fb4a 100644
  
  	if (width == con_linewidth)
  		return;
-@@ -2170,6 +2212,7 @@ void Con_DrawNotify (cb_context_t *cbx)
+@@ -2169,6 +2211,7 @@ void Con_DrawNotify (cb_context_t *cbx)
  	int			i, x, v;
  	const char *text;
  	float		alpha;
@@ -88,7 +88,7 @@ index af368397..8287fb4a 100644
  
  	GL_SetCanvas (cbx, CANVAS_CONSOLE); // johnfitz
  	v = vid.conheight;					// johnfitz
-@@ -2190,11 +2233,11 @@ void Con_DrawNotify (cb_context_t *cbx)
+@@ -2189,11 +2232,11 @@ void Con_DrawNotify (cb_context_t *cbx)
  			while (len > 0 && text[len - 1] == ' ')
  				--len;
  			for (x = 0; x < len; x++)
@@ -102,7 +102,7 @@ index af368397..8287fb4a 100644
  		GL_SetCanvasColor (1.f, 1.f, 1.f, 1.f);
  
  		v += 8;
-@@ -2204,12 +2247,12 @@ void Con_DrawNotify (cb_context_t *cbx)
+@@ -2203,12 +2246,12 @@ void Con_DrawNotify (cb_context_t *cbx)
  	{
  		if (chat_team)
  		{
@@ -117,7 +117,7 @@ index af368397..8287fb4a 100644
  			x = 6;
  		}
  
-@@ -2220,12 +2263,12 @@ void Con_DrawNotify (cb_context_t *cbx)
+@@ -2219,12 +2262,12 @@ void Con_DrawNotify (cb_context_t *cbx)
  
  		while (*text)
  		{
@@ -132,7 +132,7 @@ index af368397..8287fb4a 100644
  		v += 8;
  	}
  }
-@@ -2327,6 +2370,7 @@ void Con_DrawInput (cb_context_t *cbx)
+@@ -2326,6 +2369,7 @@ void Con_DrawInput (cb_context_t *cbx)
  {
  	const char *workline = key_lines[edit_line];
  	int			i, ofs, len;
@@ -140,7 +140,7 @@ index af368397..8287fb4a 100644
  
  	if (key_dest != key_console && !con_forcedup)
  		return; // don't draw anything
-@@ -2341,14 +2385,14 @@ void Con_DrawInput (cb_context_t *cbx)
+@@ -2340,14 +2384,14 @@ void Con_DrawInput (cb_context_t *cbx)
  
  	// draw input string
  	for (i = 0; i + ofs < len && i < con_linewidth; i++)
@@ -157,7 +157,7 @@ index af368397..8287fb4a 100644
  		GL_SetCanvasColor (1.0f, 1.0f, 1.0f, 1.0f);
  	}
  
-@@ -2356,7 +2400,7 @@ void Con_DrawInput (cb_context_t *cbx)
+@@ -2355,7 +2399,7 @@ void Con_DrawInput (cb_context_t *cbx)
  	if (!((int)((realtime - key_blinktime) * con_cursorspeed) & 1))
  	{
  		i = key_linepos - ofs;
@@ -166,7 +166,7 @@ index af368397..8287fb4a 100644
  	}
  }
  
-@@ -2406,6 +2450,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
+@@ -2405,6 +2449,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
  	int			i, x, y, j, sb, rows;
  	const char *text;
  	char		ver[32];
@@ -174,7 +174,7 @@ index af368397..8287fb4a 100644
  
  	if (lines <= 0)
  		return;
-@@ -2427,7 +2472,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
+@@ -2426,7 +2471,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
  		j = i - con_backscroll;
  		if (j < 0)
  			j = 0;
@@ -183,7 +183,7 @@ index af368397..8287fb4a 100644
  	}
  
  	// draw the buffer text
-@@ -2449,9 +2494,9 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
+@@ -2448,9 +2493,9 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
  			{
  				if (keydown[K_MOUSE1])
  					c &= 0x7f;
@@ -195,7 +195,7 @@ index af368397..8287fb4a 100644
  		}
  	}
  
-@@ -2460,7 +2505,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
+@@ -2459,7 +2504,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
  	{
  		y += 8; // blank line
  		for (x = 0; x < con_linewidth; x += 4)
@@ -204,7 +204,7 @@ index af368397..8287fb4a 100644
  		y += 8;
  	}
  
-@@ -2472,7 +2517,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
+@@ -2471,7 +2516,7 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
  	y += 8;
  	q_snprintf (ver, sizeof (ver), ENGINE_NAME_AND_VER);
  	for (x = 0; x < (int)strlen (ver); x++)

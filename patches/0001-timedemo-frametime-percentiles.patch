@@ -1,8 +1,8 @@
-diff --git a/Quake/cl_demo.c b/Quake/cl_demo.c
-index 45425841..134bc7d6 100644
---- a/Quake/cl_demo.c
-+++ b/Quake/cl_demo.c
-@@ -89,6 +89,19 @@ static void CL_WriteDemoMessage (void)
+diff --git a/Quake/client/demo.c b/Quake/client/demo.c
+index 5556b473..6dbd8e3d 100644
+--- a/Quake/client/demo.c
++++ b/Quake/client/demo.c
+@@ -90,6 +90,19 @@ static void CL_WriteDemoMessage (void)
  	fflush (cls.demofile);
  }
  
@@ -22,7 +22,7 @@ index 45425841..134bc7d6 100644
  static int CL_GetDemoMessage (void)
  {
  	int	  r, i;
-@@ -107,6 +120,12 @@ static int CL_GetDemoMessage (void)
+@@ -108,6 +121,12 @@ static int CL_GetDemoMessage (void)
  			if (host_framecount == cls.td_lastframe)
  				return 0; // already read this frame's message
  			cls.td_lastframe = host_framecount;
@@ -35,7 +35,7 @@ index 45425841..134bc7d6 100644
  			// if this is the second frame, grab the real td_starttime
  			// so the bogus time on the first frame doesn't count
  			if (host_framecount == cls.td_startframe + 1)
-@@ -759,6 +778,19 @@ static void CL_FinishTimeDemo (void)
+@@ -760,6 +779,19 @@ static void CL_FinishTimeDemo (void)
  	if (!time)
  		time = 1;
  	Con_Printf ("%i frames %5.1f seconds %5.1f fps\n", frames, time, frames / time);
@@ -55,7 +55,7 @@ index 45425841..134bc7d6 100644
  }
  
  /*
-@@ -789,4 +821,7 @@ void CL_TimeDemo_f (void)
+@@ -790,4 +822,7 @@ void CL_TimeDemo_f (void)
  	cls.timedemo = true;
  	cls.td_startframe = host_framecount;
  	cls.td_lastframe = -1; // get a new message this frame

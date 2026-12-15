@@ -1,6 +1,8 @@
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
-@@ -373,8 +373,13 @@
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index f655d1b0..57c88546 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
+@@ -373,8 +373,13 @@ static void IN_MouseDiag_f (void)
  	Con_Printf ("vkq_mouse (engine): SDL_HasMouse=%d relative=%d no_mouse=%d key_dest=%d input_focus=%d mouse_focus=%d sensitivity=%g\n", SDL_HasMouse () ? 1 : 0,
  				win && SDL_GetWindowRelativeMouseMode (win) ? 1 : 0, no_mouse ? 1 : 0, (int)key_dest, (f & SDL_WINDOW_INPUT_FOCUS) ? 1 : 0,
  				(f & SDL_WINDOW_MOUSE_FOCUS) ? 1 : 0, sensitivity.value);
@@ -14,7 +16,7 @@
  static void IN_TouchEdit_f (void);  // ditto
  static void IN_FakeTouch_f (void);  // ditto
  static void IN_UIAction_f (void);   // ditto (issue #5: console by touch)
-@@ -488,6 +493,7 @@
+@@ -488,6 +493,7 @@ void IN_Init (void)
  	Cmd_AddCommand ("vkq_faketouch", IN_FakeTouch_f);
  	Cmd_AddCommand ("vkq_ui", IN_UIAction_f);
  	Cmd_AddCommand ("vkq_fakemouseclick", IN_FakeMouseClick_f);
@@ -22,7 +24,7 @@
  #endif
  	if (safemode || COM_CheckParm ("-nomouse"))
  	{
-@@ -898,8 +904,452 @@
+@@ -905,8 +911,452 @@ IN_Commands
  Emit key events for game controller buttons, including emulated buttons for analog sticks/triggers
  ================
  */
@@ -475,9 +477,11 @@
  	joyaxisstate_t newaxisstate;
  	qboolean	   newbuttonstate[SDL_GAMEPAD_BUTTON_COUNT];
  	int			   i;
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
-@@ -280,9 +280,27 @@
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 4f02613c..152732b7 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
+@@ -280,9 +280,27 @@ void IN_SendKeyEvents (void)
  				IN_ScaleMouseCoords (event.button.x, event.button.y, &x, &y);
  				Con_Mousemove (x, y);
  			}

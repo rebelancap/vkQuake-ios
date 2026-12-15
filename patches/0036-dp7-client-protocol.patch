@@ -1,49 +1,8 @@
---- a/Quake/protocol.h
-+++ b/Quake/protocol.h
-@@ -28,6 +28,7 @@
- #define PROTOCOL_NETQUAKE  15  // johnfitz -- standard quake protocol
- #define PROTOCOL_FITZQUAKE 666 // johnfitz -- added new protocol for fitzquake 0.85
- #define PROTOCOL_RMQ	   999
-+#define PROTOCOL_DP7	   3504 // vkquake-ios 0036: DarkPlaces protocol 7, client only (cl_dp7.c)
- #define PROTOCOL_FTE_PEXT1 \
- 	(('F' << 0) + ('T' << 8) + ('E' << 16) + ('X' << 24)) // fte extensions, provides extensions to the underlying base protocol (like 666 or even 15).
- #define PROTOCOL_FTE_PEXT2 \
---- a/Quake/cl_dp7.h
-+++ b/Quake/cl_dp7.h
-@@ -0,0 +1,31 @@
-+/*
-+This program is free software; you can redistribute it and/or
-+modify it under the terms of the GNU General Public License
-+as published by the Free Software Foundation; either version 2
-+of the License, or (at your option) any later version.
-+
-+This program is distributed in the hope that it will be useful,
-+but WITHOUT ANY WARRANTY; without even the implied warranty of
-+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-+
-+See the GNU General Public License for more details.
-+*/
-+// cl_dp7.h -- DarkPlaces protocol 7 client (vkquake-ios overlay 0036, cl_dp7.c)
-+
-+#ifndef _CL_DP7_H
-+#define _CL_DP7_H
-+
-+void	 CLDP7_NewServer (void);
-+qboolean CLDP7_ParseCommand (int cmd);
-+void	 CLDP7_WriteMove (sizebuf_t *buf, const usercmd_t *cmd);
-+
-+// cl_parse.c parsers cl_dp7.c reuses (static upstream; exported by 0036)
-+entity_t *CL_EntityNum (int num);
-+void CL_EntitiesDeltaed (void);
-+void CL_ParseBaseline (entity_t *ent, int version);
-+void CL_ParseStatic (int version);
-+void CL_ParseStaticSound (int version);
-+void CL_ParsePrecache (void);
-+void CL_ParseStatInt (int stat, int ival);
-+
-+#endif /* _CL_DP7_H */
---- a/Quake/cl_dp7.c
-+++ b/Quake/cl_dp7.c
+diff --git a/Quake/client/cl_dp7.c b/Quake/client/cl_dp7.c
+new file mode 100644
+index 00000000..a26b246d
+--- /dev/null
++++ b/Quake/client/cl_dp7.c
 @@ -0,0 +1,713 @@
 +/*
 +Copyright (C) 1996-2001 Id Software, Inc.
@@ -87,7 +46,7 @@
 +// entities, trail effect numbers.
 +
 +#include "quakedef.h"
-+#include "cl_dp7.h"
++#include "client/cl_dp7.h"
 +
 +// ---- DarkPlaces protocol.h ----
 +#define DP_E5_FULLUPDATE		 (1u << 0)
@@ -758,17 +717,81 @@
 +	if (++cl.movemessages <= 2)
 +		buf->cursize = dump;
 +}
---- a/Quake/cl_parse.c
-+++ b/Quake/cl_parse.c
-@@ -24,6 +24,7 @@
- // cl_parse.c  -- parse a message received from the server
+diff --git a/Quake/client/cl_dp7.h b/Quake/client/cl_dp7.h
+new file mode 100644
+index 00000000..0b9f008a
+--- /dev/null
++++ b/Quake/client/cl_dp7.h
+@@ -0,0 +1,31 @@
++/*
++This program is free software; you can redistribute it and/or
++modify it under the terms of the GNU General Public License
++as published by the Free Software Foundation; either version 2
++of the License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++
++See the GNU General Public License for more details.
++*/
++// cl_dp7.h -- DarkPlaces protocol 7 client (vkquake-ios overlay 0036, cl_dp7.c)
++
++#ifndef _CL_DP7_H
++#define _CL_DP7_H
++
++void	 CLDP7_NewServer (void);
++qboolean CLDP7_ParseCommand (int cmd);
++void	 CLDP7_WriteMove (sizebuf_t *buf, const usercmd_t *cmd);
++
++// cl_parse.c parsers cl_dp7.c reuses (static upstream; exported by 0036)
++entity_t *CL_EntityNum (int num);
++void CL_EntitiesDeltaed (void);
++void CL_ParseBaseline (entity_t *ent, int version);
++void CL_ParseStatic (int version);
++void CL_ParseStaticSound (int version);
++void CL_ParsePrecache (void);
++void CL_ParseStatInt (int stat, int ival);
++
++#endif /* _CL_DP7_H */
+diff --git a/Quake/client/input.c b/Quake/client/input.c
+index a57103d5..7e4c9d73 100644
+--- a/Quake/client/input.c
++++ b/Quake/client/input.c
+@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ // rights reserved.
  
  #include "quakedef.h"
-+#include "cl_dp7.h" // vkquake-ios 0036
- #include "bgmusic.h"
- #include "steam.h"
++#include "client/cl_dp7.h" // vkquake-ios 0036
  
-@@ -518,7 +519,7 @@
+ extern cvar_t cl_maxpitch; // johnfitz -- variable pitch clamping
+ extern cvar_t cl_minpitch; // johnfitz -- variable pitch clamping
+@@ -494,6 +495,12 @@ void CL_SendMove (const usercmd_t *cmd)
+ 	}
+ 	cl.ackframes_count = 0;
+ 
++	if (cmd && cl.protocol == PROTOCOL_DP7)
++	{
++		CLDP7_WriteMove (&buf, cmd); // vkquake-ios 0036: DarkPlaces protocol 7 layout
++		cmd = NULL;
++	}
++
+ 	if (cmd)
+ 	{
+ 		int			 dump = buf.cursize;
+diff --git a/Quake/client/parse.c b/Quake/client/parse.c
+index 575c9015..48f80fa8 100644
+--- a/Quake/client/parse.c
++++ b/Quake/client/parse.c
+@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ // client/parse.c  -- parse a message received from the server
+ 
+ #include "quakedef.h"
++#include "client/cl_dp7.h" // vkquake-ios 0036
+ #include "sound/bgmusic.h"
+ #include "platform/steam.h"
+ 
+@@ -545,7 +546,7 @@ static qboolean CL_UpdateEntityModel (entity_t *ent, int entnum)
  }
  
  // called with both fte+dp deltas
@@ -776,8 +799,8 @@
 +void CL_EntitiesDeltaed (void) // vkquake-ios 0036: shared with cl_dp7.c
  {
  	int		  newnum;
- 	qmodel_t *model;
-@@ -1064,7 +1065,7 @@
+ 	qboolean  forcelink;
+@@ -1096,7 +1097,7 @@ static void CL_ParseServerInfo (void)
  	}
  
  	// johnfitz -- support multiple protocols
@@ -786,7 +809,7 @@
  	{
  		Con_Printf ("\n"); // because there's no newline after serverinfo print
  		if (!cls.demoplayback)
-@@ -1086,6 +1087,8 @@
+@@ -1118,6 +1119,8 @@ static void CL_ParseServerInfo (void)
  			Con_Warning ("PROTOCOL_RMQ protocolflags %i contains unsupported flags\n", cl.protocolflags);
  		}
  	}
@@ -795,7 +818,7 @@
  	else
  		cl.protocolflags = 0;
  
-@@ -1621,7 +1624,7 @@
+@@ -1654,7 +1657,7 @@ static void CL_ParseUpdate (int bits)
  CL_ParseBaseline
  ==================
  */
@@ -804,7 +827,7 @@
  {
  	int i;
  	int bits; // johnfitz
-@@ -1642,6 +1645,11 @@
+@@ -1675,6 +1678,11 @@ static void CL_ParseBaseline (entity_t *ent, int version) // johnfitz -- added a
  	ent->baseline.modelindex = (bits & B_LARGEMODEL) ? MSG_ReadShort () : MSG_ReadByte ();
  	ent->baseline.frame = (bits & B_LARGEFRAME) ? MSG_ReadShort () : MSG_ReadByte ();
  	// johnfitz
@@ -816,7 +839,7 @@
  
  	ent->baseline.colormap = MSG_ReadByte ();
  	ent->baseline.skin = MSG_ReadByte ();
-@@ -1797,7 +1805,7 @@
+@@ -1830,7 +1838,7 @@ void CL_NewTranslation (int slot)
  CL_ParseStatic
  =====================
  */
@@ -825,7 +848,7 @@
  {
  	entity_t *ent;
  	int		  i;
-@@ -1846,7 +1854,7 @@
+@@ -1879,7 +1887,7 @@ static void CL_ParseStatic (int version) // johnfitz -- added a parameter
  CL_ParseStaticSound
  ===================
  */
@@ -834,7 +857,7 @@
  {
  	vec3_t org;
  	int	   sound_num, vol, atten;
-@@ -1865,6 +1873,11 @@
+@@ -1898,6 +1906,11 @@ static void CL_ParseStaticSound (int version) // johnfitz -- added argument
  	vol = MSG_ReadByte ();
  	atten = MSG_ReadByte ();
  
@@ -846,7 +869,7 @@
  	S_StaticSound (cl.sound_precache[sound_num], org, vol, atten);
  }
  
-@@ -1873,7 +1886,7 @@
+@@ -1906,7 +1919,7 @@ CL_ParsePrecache
  
  spike -- added this mostly for particle effects, but its also used for models+sounds (if needed)
  */
@@ -855,7 +878,7 @@
  {
  	unsigned short code = MSG_ReadShort ();
  	unsigned int   index = code & 0x3fff;
-@@ -2042,7 +2055,7 @@
+@@ -2055,7 +2068,7 @@ static void CL_ParseStatFloat (int stat, float fval)
  {
  	CL_ParseStatNumeric (stat, fval, fval);
  }
@@ -864,7 +887,7 @@
  {
  	CL_ParseStatNumeric (stat, ival, ival);
  }
-@@ -2121,6 +2134,14 @@
+@@ -2134,6 +2147,14 @@ void CL_ParseServerMessage (void)
  			SHOWNET (svc_strings[cmd]);
  		}
  
@@ -879,36 +902,27 @@
  		// other commands
  		switch (cmd)
  		{
---- a/Quake/cl_input.c
-+++ b/Quake/cl_input.c
-@@ -25,6 +25,7 @@
- // rights reserved.
- 
- #include "quakedef.h"
-+#include "cl_dp7.h" // vkquake-ios 0036
- 
- extern cvar_t cl_maxpitch; // johnfitz -- variable pitch clamping
- extern cvar_t cl_minpitch; // johnfitz -- variable pitch clamping
-@@ -494,6 +495,12 @@
- 	}
- 	cl.ackframes_count = 0;
- 
-+	if (cmd && cl.protocol == PROTOCOL_DP7)
-+	{
-+		CLDP7_WriteMove (&buf, cmd); // vkquake-ios 0036: DarkPlaces protocol 7 layout
-+		cmd = NULL;
-+	}
-+
- 	if (cmd)
- 	{
- 		int			 dump = buf.cursize;
+diff --git a/Quake/net/protocol.h b/Quake/net/protocol.h
+index cbc05aa8..31450ed5 100644
+--- a/Quake/net/protocol.h
++++ b/Quake/net/protocol.h
+@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #define PROTOCOL_NETQUAKE  15  // johnfitz -- standard quake protocol
+ #define PROTOCOL_FITZQUAKE 666 // johnfitz -- added new protocol for fitzquake 0.85
+ #define PROTOCOL_RMQ	   999
++#define PROTOCOL_DP7	   3504 // vkquake-ios 0036: DarkPlaces protocol 7, client only (cl_dp7.c)
+ #define PROTOCOL_FTE_PEXT1 \
+ 	(('F' << 0) + ('T' << 8) + ('E' << 16) + ('X' << 24)) // fte extensions, provides extensions to the underlying base protocol (like 666 or even 15).
+ #define PROTOCOL_FTE_PEXT2 \
+diff --git a/meson.build b/meson.build
+index 402793ee..d0c61dc1 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -225,6 +225,7 @@
-     'Quake/cfgfile.c',
-     'Quake/chase.c',
-     'Quake/cl_demo.c',
-+    'Quake/cl_dp7.c',
-     'Quake/cl_input.c',
-     'Quake/cl_main.c',
+@@ -231,6 +231,7 @@ srcs = [
+     'Quake/client/chase.c',
+     'Quake/client/client.c',
+     'Quake/client/demo.c',
++    'Quake/client/cl_dp7.c',
+     'Quake/client/input.c',
      # vkquake-ios overlay 0028 (MP-DL1): the missing-map downloader. The whole
+     # translation unit is #ifdef VKQ_IOS, so on the macOS oracle it compiles to an

@@ -1,8 +1,8 @@
-diff --git a/Quake/in_sdl.c b/Quake/in_sdl.c
-index 6fa4ac8e..58c9ca71 100644
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
-@@ -668,6 +668,149 @@ static void IN_JoyKeyEvent (qboolean wasdown, qboolean isdown, int key, double *
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index 7a61ddb2..0d06738f 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
+@@ -675,6 +675,149 @@ static void IN_JoyKeyEvent (qboolean wasdown, qboolean isdown, int key, double *
  	}
  }
  
@@ -152,7 +152,7 @@ index 6fa4ac8e..58c9ca71 100644
  /*
  ================
  IN_Commands
-@@ -678,7 +821,9 @@ Emit key events for game controller buttons, including emulated buttons for anal
+@@ -685,7 +828,9 @@ Emit key events for game controller buttons, including emulated buttons for anal
  void IN_Commands (void)
  {
  	joyaxisstate_t newaxisstate;
@@ -162,7 +162,7 @@ index 6fa4ac8e..58c9ca71 100644
  	const float	   stickthreshold = 0.9;
  	const float	   triggerthreshold = joy_deadzone_trigger.value;
  
-@@ -709,13 +854,64 @@ void IN_Commands (void)
+@@ -716,13 +861,64 @@ void IN_Commands (void)
  	if (!joy_enable.value)
  		return;
  
@@ -230,7 +230,7 @@ index 6fa4ac8e..58c9ca71 100644
  		qboolean oldstate = joy_buttonstate.buttondown[i];
  		int		 key;
  
-@@ -737,11 +933,6 @@ void IN_Commands (void)
+@@ -744,11 +940,6 @@ void IN_Commands (void)
  		IN_JoyKeyEvent (oldstate, newstate, key, &joy_buttontimer[i]);
  	}
  
@@ -242,7 +242,7 @@ index 6fa4ac8e..58c9ca71 100644
  	if (key_dest == key_game && !gamepad_input_active)
  	{
  		joyaxis_t move_axis = {newaxisstate.axisvalue[SDL_GAMEPAD_AXIS_LEFTX], newaxisstate.axisvalue[SDL_GAMEPAD_AXIS_LEFTY]};
-@@ -808,8 +999,17 @@ void IN_JoyMove (usercmd_t *cmd)
+@@ -815,8 +1006,17 @@ void IN_JoyMove (usercmd_t *cmd)
  	if (!joy_enable.value)
  		return;
  
@@ -260,11 +260,11 @@ index 6fa4ac8e..58c9ca71 100644
  
  	if (cl.paused || key_dest != key_game)
  		return;
-diff --git a/Quake/menu.c b/Quake/menu.c
-index fde2b2b2..b19b8dab 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -5324,7 +5324,12 @@ static void M_Search_Key (int key) {}
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index f43bdc2c..a4ce6288 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -4729,7 +4729,12 @@ static void M_Search_Key (int key) {}
  static int		slist_cursor;
  static int		slist_first;
  static qboolean slist_sorted;
@@ -278,7 +278,7 @@ index fde2b2b2..b19b8dab 100644
  
  static void M_Menu_ServerList_f (void)
  {
-@@ -5344,6 +5349,24 @@ static void M_ServerList_Draw (cb_context_t *cbx)
+@@ -4749,6 +4754,24 @@ static void M_ServerList_Draw (cb_context_t *cbx)
  	size_t	n;
  	qpic_t *p;
  
@@ -303,7 +303,7 @@ index fde2b2b2..b19b8dab 100644
  	if (!slist_sorted)
  	{
  		slist_sorted = true;
-@@ -5351,19 +5374,22 @@ static void M_ServerList_Draw (cb_context_t *cbx)
+@@ -4756,19 +4779,22 @@ static void M_ServerList_Draw (cb_context_t *cbx)
  	}
  
  	if (hostCacheCount > SERVER_LIST_MAX_ON_SCREEN)
@@ -331,44 +331,10 @@ index fde2b2b2..b19b8dab 100644
  
  	if (*m_return_reason)
  		M_PrintWhite (cbx, 16, 148, m_return_reason);
-diff --git a/Quake/net.h b/Quake/net.h
-index 246f233b..7e398b5b 100644
---- a/Quake/net.h
-+++ b/Quake/net.h
-@@ -113,6 +113,10 @@ void		NET_Slist_f (void);
- void		NET_SlistSort (void);
- const char *NET_SlistPrintServer (size_t n);
- const char *NET_SlistPrintServerName (size_t n);
-+// vkquake-ios R6.3: the measured round-trip in milliseconds as text, or "--".
-+// menu.c cannot see hostcache_t (it does not include net_defs.h), so the ping
-+// reaches the menu through this accessor exactly as the name and map already do.
-+const char *NET_SlistPingText (size_t n);
- 
- /* FIXME: driver related, but public:
-  */
-diff --git a/Quake/net_defs.h b/Quake/net_defs.h
-index 8fbbc553..a13c9048 100644
---- a/Quake/net_defs.h
-+++ b/Quake/net_defs.h
-@@ -263,6 +263,14 @@ typedef struct
- 	int				 maxusers;
- 	int				 driver;
- 	int				 ldriver;
-+	// vkquake-ios R6.3: round-trip time of the slist query that produced this
-+	// entry, in milliseconds, or -1 when it could not be measured. The slist
-+	// query is already a datagram round trip, so this costs one timestamp at the
-+	// send and one subtraction at the reply — no protocol extension, and nothing
-+	// the far end has to support. MUST be assigned on EVERY fill path: hostcache[]
-+	// is never memset (NET_Slist_f resets only hostCacheCount), so a new slot
-+	// silently inherits the previous search's bytes.
-+	int				 ping_ms;
- 	struct qsockaddr addr;
- } hostcache_t;
- 
-diff --git a/Quake/net_dgrm.c b/Quake/net_dgrm.c
-index 98394a4c..0e252562 100644
---- a/Quake/net_dgrm.c
-+++ b/Quake/net_dgrm.c
+diff --git a/Quake/net/datagram.c b/Quake/net/datagram.c
+index 09d875f7..18088e9c 100644
+--- a/Quake/net/datagram.c
++++ b/Quake/net/datagram.c
 @@ -1637,10 +1637,61 @@ static struct
  	int				 driver;
  	qboolean		 requery;
@@ -474,10 +440,29 @@ index 98394a4c..0e252562 100644
  				_Datagram_SendServerQuery (&hostlist[i].addr, hostlist[i].master);
  				sentsomething = true;
  				n--;
-diff --git a/Quake/net_loop.c b/Quake/net_loop.c
-index 504e04f4..d7bd21d1 100644
---- a/Quake/net_loop.c
-+++ b/Quake/net_loop.c
+diff --git a/Quake/net/defs.h b/Quake/net/defs.h
+index 5d2d0646..6f524498 100644
+--- a/Quake/net/defs.h
++++ b/Quake/net/defs.h
+@@ -263,6 +263,14 @@ typedef struct
+ 	int				 maxusers;
+ 	int				 driver;
+ 	int				 ldriver;
++	// vkquake-ios R6.3: round-trip time of the slist query that produced this
++	// entry, in milliseconds, or -1 when it could not be measured. The slist
++	// query is already a datagram round trip, so this costs one timestamp at the
++	// send and one subtraction at the reply — no protocol extension, and nothing
++	// the far end has to support. MUST be assigned on EVERY fill path: hostcache[]
++	// is never memset (NET_Slist_f resets only hostCacheCount), so a new slot
++	// silently inherits the previous search's bytes.
++	int				 ping_ms;
+ 	struct qsockaddr addr;
+ } hostcache_t;
+ 
+diff --git a/Quake/net/loopback.c b/Quake/net/loopback.c
+index 13c5bc7d..0c43ec10 100644
+--- a/Quake/net/loopback.c
++++ b/Quake/net/loopback.c
 @@ -55,6 +55,11 @@ qboolean Loop_SearchForHosts (qboolean xmit)
  	hostcache[0].users = net_activeconnections;
  	hostcache[0].maxusers = svs.maxclients;
@@ -490,10 +475,10 @@ index 504e04f4..d7bd21d1 100644
  	q_strlcpy (hostcache[0].cname, "local", sizeof (hostcache[0].cname));
  	return false;
  }
-diff --git a/Quake/net_main.c b/Quake/net_main.c
-index 8a6d1634..90fbfbbb 100644
---- a/Quake/net_main.c
-+++ b/Quake/net_main.c
+diff --git a/Quake/net/net.c b/Quake/net/net.c
+index 81f1b38e..b0bac0b9 100644
+--- a/Quake/net/net.c
++++ b/Quake/net/net.c
 @@ -275,10 +275,14 @@ static void NET_Port_f (void)
  	}
  }
@@ -608,3 +593,18 @@ index 8a6d1634..90fbfbbb 100644
  	}
  
  	return string;
+diff --git a/Quake/net/net.h b/Quake/net/net.h
+index 246f233b..7e398b5b 100644
+--- a/Quake/net/net.h
++++ b/Quake/net/net.h
+@@ -113,6 +113,10 @@ void		NET_Slist_f (void);
+ void		NET_SlistSort (void);
+ const char *NET_SlistPrintServer (size_t n);
+ const char *NET_SlistPrintServerName (size_t n);
++// vkquake-ios R6.3: the measured round-trip in milliseconds as text, or "--".
++// menu.c cannot see hostcache_t (it does not include net_defs.h), so the ping
++// reaches the menu through this accessor exactly as the name and map already do.
++const char *NET_SlistPingText (size_t n);
+ 
+ /* FIXME: driver related, but public:
+  */

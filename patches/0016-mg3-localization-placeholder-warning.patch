@@ -14,11 +14,11 @@ single entry, LOC_GetString then returns every key verbatim, and the
 player sees $qc_item_health on screen with nothing in the log to explain
 it. Both clean vintages already work; this is purely a report.
 
-diff --git a/Quake/common.c b/Quake/common.c
-index 3cb8c336..a17ed708 100644
---- a/Quake/common.c
-+++ b/Quake/common.c
-@@ -4572,6 +4572,21 @@ loaded:
+diff --git a/Quake/core/common.c b/Quake/core/common.c
+index fe1e83fc..35942a36 100644
+--- a/Quake/core/common.c
++++ b/Quake/core/common.c
+@@ -4024,6 +4024,21 @@ loaded:
  	}
  
  	Con_Printf ("Loaded %d strings from '%s'\n", localization.numentries, file);

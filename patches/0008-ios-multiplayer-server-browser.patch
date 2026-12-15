@@ -1,8 +1,8 @@
-diff --git a/Quake/menu.c b/Quake/menu.c
-index d5cfc48c..ae4552d0 100644
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -94,8 +94,15 @@ enum m_state_e m_return_state;
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index 308f60b4..f1b37924 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -90,8 +90,15 @@ enum m_state_e m_return_state;
  qboolean	   m_return_onerror;
  char		   m_return_reason[32];
  
@@ -18,7 +18,7 @@ index d5cfc48c..ae4552d0 100644
  #define IPXConfig	 (m_net_cursor == 0)
  #define TCPIPConfig	 (m_net_cursor == 1)
  
-@@ -1306,6 +1313,14 @@ static void M_Save_Key (int k)
+@@ -1460,6 +1467,14 @@ static void M_Save_Key (int k)
  
  int m_multiplayer_cursor;
  #define MULTIPLAYER_ITEMS 3
@@ -33,7 +33,7 @@ index d5cfc48c..ae4552d0 100644
  
  static void M_Menu_MultiPlayer_f (void)
  {
-@@ -1317,18 +1332,33 @@ static void M_Menu_MultiPlayer_f (void)
+@@ -1471,18 +1486,33 @@ static void M_Menu_MultiPlayer_f (void)
  
  static void M_MultiPlayer_Draw (cb_context_t *cbx)
  {
@@ -73,7 +73,7 @@ index d5cfc48c..ae4552d0 100644
  
  	if (ipxAvailable || ipv4Available || ipv6Available)
  		return;
-@@ -1347,14 +1377,14 @@ static void M_MultiPlayer_Key (int key)
+@@ -1501,14 +1531,14 @@ static void M_MultiPlayer_Key (int key)
  
  	case K_DOWNARROW:
  		S_LocalSound ("misc/menu1.wav");
@@ -90,7 +90,7 @@ index d5cfc48c..ae4552d0 100644
  		break;
  
  	case K_MOUSE1:
-@@ -1362,6 +1392,30 @@ static void M_MultiPlayer_Key (int key)
+@@ -1516,6 +1546,30 @@ static void M_MultiPlayer_Key (int key)
  	case K_KP_ENTER:
  	case K_ABUTTON:
  		m_entersound = true;
@@ -121,7 +121,7 @@ index d5cfc48c..ae4552d0 100644
  		switch (m_multiplayer_cursor)
  		{
  		case 0:
-@@ -1378,6 +1432,7 @@ static void M_MultiPlayer_Key (int key)
+@@ -1532,6 +1586,7 @@ static void M_MultiPlayer_Key (int key)
  			M_Menu_Setup_f ();
  			break;
  		}

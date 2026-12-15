@@ -1,338 +1,8 @@
---- a/Quake/cl_parse.c
-+++ b/Quake/cl_parse.c
-@@ -959,6 +959,50 @@
- static qboolean cl_late_bmodel_precache;
- 
- /*
-+ * vkquake-ios (issue #8): the server answered with a protocol vkQuake has no
-+ * parser for -- in practice DarkPlaces (DP7 = 3504), whose servers accept a
-+ * NetQuake connect and only then say what they speak. Upstream raises a
-+ * Host_Error, which on a phone is a wall of stack trace for what is simply "this
-+ * server is not for this client". Say that in one line, put the reason on the
-+ * join screen (like 0033's CCREP_REJECT path in cl_main.c) and end the game
-+ * cleanly. Demo playback keeps upstream's error.
-+ */
-+static void CL_RefuseServerProtocol (int version)
-+{
-+	extern enum m_state_e m_return_state;
-+	extern char			 m_return_reason[32];
-+	char				 line[128];
-+	int					 dp = 0;
-+
-+	if (version >= 3500 && version <= 3504)
-+		dp = version - 3497; // DP3..DP7
-+	else if (version == 96 || version == 97)
-+		dp = version - 95; // DP1, DP2
-+	if (dp)
-+	{
-+		q_snprintf (line, sizeof (line), "This server uses the DarkPlaces protocol (%i), which vkQuake cannot join.", dp);
-+		q_strlcpy (m_return_reason, "DarkPlaces protocol: can't join", sizeof (m_return_reason));
-+	}
-+	else
-+	{
-+		q_snprintf (line, sizeof (line), "This server uses protocol %i, which vkQuake cannot join.", version);
-+		q_snprintf (m_return_reason, sizeof (m_return_reason), "Unsupported protocol %i", version);
-+	}
-+	Con_Printf ("\n%s\n", line);
-+	key_dest = key_menu;
-+	m_state = (m_return_state == m_slist || m_return_state == m_lanconfig) ? m_return_state : m_main;
-+	IN_Deactivate (true);
-+	// Host_Connect_f raised the loading plaque; with it up nothing (the menu
-+	// included) is drawn until its 60 s "load failed" timeout.
-+	SCR_EndLoadingPlaque ();
-+	// A join leaves the demo loop for good; without this, Host_EndGame would start
-+	// the next attract demo over the menu when the loop was armed (+connect at
-+	// launch runs before quake.rc's startdemos).
-+	cls.demonum = -1;
-+	Host_EndGame ("%s\n", line);
-+}
-+
-+/*
- ==================
- CL_ParseServerInfo
- ==================
-@@ -1021,6 +1065,8 @@
- 	if (i != PROTOCOL_NETQUAKE && i != PROTOCOL_FITZQUAKE && i != PROTOCOL_RMQ)
- 	{
- 		Con_Printf ("\n"); // because there's no newline after serverinfo print
-+		if (!cls.demoplayback)
-+			CL_RefuseServerProtocol (i); // vkquake-ios (issue #8): no stack trace
- 		Host_Error ("Server returned version %i, not %i or %i or %i", i, PROTOCOL_NETQUAKE, PROTOCOL_FITZQUAKE, PROTOCOL_RMQ);
- 	}
- 	cl.protocol = i;
-@@ -1163,11 +1209,69 @@
- 	 * world model also catches a missing custom progs model, which is the other half
- 	 * of this failure in the wild — and naming the first missing file is what makes
- 	 * the message actionable.
-+	 */
-+#ifdef VKQ_IOS
-+	/*
-+	 * vkquake-ios overlay 0034 (MOD-DL) — MISSING MOD CONTENT.
-+	 *
-+	 * Before 0026's per-file loop below: sweep the WHOLE precache list once. If
-+	 * any non-map MODEL is missing (the fatal case — a missing sound only warns),
-+	 * this is a mod server and the mod downloader gets the full picture: every
-+	 * missing model, map and sound, plus the server's gamedir when it sent one.
-+	 * The list is collected here because this is the only point where all of it
-+	 * is known and nothing has been loaded yet.
-+	 *
-+	 * When this fires, 0028's map flow is skipped (modelgap below): fetching the
-+	 * map of a mod server whose models we cannot get would be a wasted download
-+	 * followed by the same failure. The mod flow adds the map to its own plan.
- 	 */
-+	qboolean modelgap = false;
-+	{
-+		static char moddl_missing[16384];
-+		int			nmodelgap = 0;
-+		size_t		used = 0;
-+		moddl_missing[0] = 0;
-+		for (i = 1; i < nummodels; i++)
-+		{
-+			if (model_precache[i][0] == '*' || COM_FileExists (model_precache[i], NULL))
-+				continue;
-+			if (q_strncasecmp (model_precache[i], "maps/", 5))
-+			{
-+				modelgap = true;
-+				nmodelgap++;
-+			}
-+			if (used + strlen (model_precache[i]) + 2 < sizeof (moddl_missing))
-+				used += q_snprintf (moddl_missing + used, sizeof (moddl_missing) - used, "%s\n", model_precache[i]);
-+		}
-+		if (modelgap)
-+		{
-+			for (i = 1; i < numsounds; i++)
-+			{
-+				const char *sp = va ("sound/%s", sound_precache[i]);
-+				if (COM_FileExists (sp, NULL))
-+					continue;
-+				if (used + strlen (sp) + 2 < sizeof (moddl_missing))
-+					used += q_snprintf (moddl_missing + used, sizeof (moddl_missing) - used, "%s\n", sp);
-+			}
-+			if (CL_ModDownload_Begin (moddl_missing, nmodelgap, gamedir, cl_connect_target))
-+			{
-+				// The menu screen is already up; same clean teardown as 0028.
-+				Host_EndGame ("Fetching content this server needs\n");
-+			}
-+		}
-+	}
-+#endif
-+
- 	for (i = 1; i < nummodels; i++)
- 	{
- 		if (model_precache[i][0] == '*') // inline bmodels live inside the world
- 			continue;
-+#ifdef VKQ_IOS
-+		// overlay 0034: on a mod server, name the missing MODEL (and its mod), not
-+		// the map that happens to be precache slot 1.
-+		if (modelgap && !q_strncasecmp (model_precache[i], "maps/", 5))
-+			continue;
-+#endif
- 		if (!COM_FileExists (model_precache[i], NULL))
- 		{
- 			extern qboolean	     m_return_onerror;
-@@ -1197,7 +1301,7 @@
- 			 * a missing map needs — that path re-enters here with no menu
- 			 * interaction behind it, and cl_connect_target still holds the address.
- 			 */
--			if (ismap && CL_MapDownload_Begin (model_precache[i], gamedir, cl_connect_target))
-+			if (ismap && !modelgap && CL_MapDownload_Begin (model_precache[i], gamedir, cl_connect_target))
- 			{
- 				// The menu screen and key_dest are already set by the downloader.
- 				// Host_EndGame, not Host_Error, for R6.5's reasons (see below).
-@@ -2044,7 +2148,11 @@
- 			i = MSG_ReadLong ();
- 			// johnfitz -- support multiple protocols
- 			if (i != PROTOCOL_NETQUAKE && i != PROTOCOL_FITZQUAKE && i != PROTOCOL_RMQ)
-+			{
-+				if (!cls.demoplayback)
-+					CL_RefuseServerProtocol (i); // vkquake-ios (issue #8)
- 				Host_Error ("Server returned version %i, not %i or %i or %i", i, PROTOCOL_NETQUAKE, PROTOCOL_FITZQUAKE, PROTOCOL_RMQ);
-+			}
- 			cl.protocol = i;
- 			// johnfitz
- 			break;
-@@ -2094,6 +2202,14 @@
- 			{
- 				if (!Cmd_ExecuteString (str + 2, src_server))
- 					Con_DPrintf ("Server sent unknown command %s\n", Cmd_Argv (0));
-+			}
-+			else if (!q_strncasecmp (str, "cl_serverextension_download ", 28) && !strchr (str, ';') && (!strchr (str, '\n') || !strchr (str, '\n')[1]))
-+			{
-+				// vkquake-ios (issue #8): DarkPlaces sends this WITHOUT the "//" that
-+				// marks a server command, so it reached the console buffer, where the
-+				// server-command no-op registered in CL_Init is not visible, and
-+				// printed "Unknown command". It is only an offer to send downloads.
-+				Con_DPrintf2 ("Ignoring stufftext: %s", str);
- 			}
- 			else
- 				Cbuf_AddText (str);
---- a/Quake/client.h
-+++ b/Quake/client.h
-@@ -387,6 +387,21 @@
- qboolean	CL_MapDownload_Failed (void);
- const char *CL_MapDownload_Line1 (void);
- const char *CL_MapDownload_Line2 (void);
-+
-+// cl_moddl.c — vkquake-ios overlay 0034: fetch the MOD content (models, sounds)
-+// a server precaches and we lack: the server's own sv_dlURL first, then the
-+// curated mods/mod-sources.json table. Shares 0028's consent cvar, menu screen
-+// and rejoin.
-+void		CL_ModDownload_Init (void);
-+void		CL_ModDownload_Frame (void);
-+qboolean	CL_ModDownload_Begin (const char *missing, int nmodels, const char *servergamedir, const char *target);
-+void		CL_ModDownload_Accept (void);
-+void		CL_ModDownload_Cancel (void);
-+qboolean	CL_ModDownload_Active (void);
-+qboolean	CL_ModDownload_Prompting (void);
-+qboolean	CL_ModDownload_Failed (void);
-+const char *CL_ModDownload_Line1 (void);
-+const char *CL_ModDownload_Line2 (void);
- #endif
- 
- void SV_UpdateInfo (int edict, const char *keyname, const char *value);
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
-@@ -1557,6 +1557,7 @@
- 	// mapdl_accept/cancel/status commands. Before the config exec (Host_Init runs
- 	// CL_Init first), so the archived value restores.
- 	CL_MapDownload_Init ();
-+	CL_ModDownload_Init (); // overlay 0034
- #endif
- 
- 	Cvar_RegisterVariable (&cl_name);
---- a/Quake/host.c
-+++ b/Quake/host.c
-@@ -1258,6 +1258,7 @@
- 	 * a network stall. It costs one predicate per frame while idle.
- 	 */
- 	CL_MapDownload_Frame ();
-+	CL_ModDownload_Frame (); // overlay 0034, same reasoning
- #endif
- 
- 	NET_Poll ();
---- a/Quake/menu.c
-+++ b/Quake/menu.c
-@@ -5533,6 +5533,8 @@
- {
- 	// Prompt: Download / Cancel. Anything else: a single row, which is Cancel
- 	// while work is in flight and Back once it has failed.
-+	if (CL_ModDownload_Active ()) // overlay 0034 shares this screen
-+		return CL_ModDownload_Prompting () ? 2 : 1;
- 	return CL_MapDownload_Prompting () ? 2 : 1;
- }
- 
-@@ -5540,15 +5542,16 @@
- {
- 	qpic_t	 *p;
- 	const int rows = M_MapDownload_Rows ();
--	qboolean  failed = CL_MapDownload_Failed ();
-+	const qboolean mod = CL_ModDownload_Active (); // overlay 0034
-+	qboolean	   failed = mod ? CL_ModDownload_Failed () : CL_MapDownload_Failed ();
- 
- 	p = Draw_CachePic ("gfx/p_multi.lmp");
- 	M_DrawPic (cbx, (320 - p->width) / 2, 4, p);
- 
--	M_PrintWhite (cbx, 40, 48, "This server needs a map");
--	M_PrintWhite (cbx, 40, 56, "you do not have:");
--	M_Print (cbx, 40, 72, CL_MapDownload_Line1 ());
--	M_Print (cbx, 40, 84, CL_MapDownload_Line2 ());
-+	M_PrintWhite (cbx, 40, 48, mod ? "This server needs mod" : "This server needs a map");
-+	M_PrintWhite (cbx, 40, 56, mod ? "content you do not have:" : "you do not have:");
-+	M_Print (cbx, 40, 72, mod ? CL_ModDownload_Line1 () : CL_MapDownload_Line1 ());
-+	M_Print (cbx, 40, 84, mod ? CL_ModDownload_Line2 () : CL_MapDownload_Line2 ());
- 
- 	M_Mouse_UpdateListCursor (&mapdl_cursor, 40, 320, MAPDL_TOP_Y, CHARACTER_SIZE, rows, 0);
- 	if (mapdl_cursor >= rows)
-@@ -5577,7 +5580,7 @@
- 		// Escape is CANCEL in every state, which is what makes this screen safe to
- 		// land on: the worst case is exactly overlay 0026's behaviour.
- 		S_LocalSound ("misc/menu1.wav");
--		Cbuf_AddText ("mapdl_cancel\n");
-+		Cbuf_AddText (CL_ModDownload_Active () ? "moddl_cancel\n" : "mapdl_cancel\n");
- 		break;
- 
- 	case K_DOWNARROW:
-@@ -5598,9 +5601,9 @@
- 	case K_ABUTTON:
- 		m_entersound = true;
- 		if (rows == 2 && mapdl_cursor == 0)
--			Cbuf_AddText ("mapdl_accept\n");
-+			Cbuf_AddText (CL_ModDownload_Active () ? "moddl_accept\n" : "mapdl_accept\n");
- 		else
--			Cbuf_AddText ("mapdl_cancel\n");
-+			Cbuf_AddText (CL_ModDownload_Active () ? "moddl_cancel\n" : "mapdl_cancel\n");
- 		break;
- 
- 	default:
---- a/Quake/net_dgrm.c
-+++ b/Quake/net_dgrm.c
-@@ -49,7 +49,18 @@
- // ccreq_server_info requests. we are not visible to DarkPlaces users - dp does not support fitz666 so that's not a viable option, at least by default, feel
- // free to switch the order if you also change sv_protocol back to 15.
- cvar_t sv_reportheartbeats = {"sv_reportheartbeats", "0"};
--cvar_t sv_public = {"sv_public", NULL};
-+// vkquake-ios overlay 0034: upstream declares sv_public but never registers it,
-+// so its value is always 0 — no master heartbeats AND no getinfo/getstatus
-+// answers, ever. Registered here with the same default ("0": behaviour unchanged)
-+// so an operator can opt in: 1 = public (heartbeats + status), -1 = answer
-+// status queries without advertising to the masters (what the simulator's
-+// fixture server uses, so it never lists itself publicly).
-+cvar_t sv_public = {"sv_public", "0", CVAR_NONE};
-+// overlay 0034: the FTE/DarkPlaces download-URL convention, server side. FTE's
-+// sv_dlURL is a CVAR_SERVERINFO cvar (alias sv_curl_defaulturl); a client
-+// fetches <sv_dlURL>/<gamedir>/<path> for content it lacks. Empty (the default)
-+// advertises nothing. The iOS client reads it from getstatus.
-+cvar_t sv_dlurl = {"sv_dlURL", "", CVAR_SERVERINFO};
- cvar_t com_protocolname = {"com_protocolname", "FTE-Quake DarkPlaces-Quake"};
- cvar_t net_masters[] = {
- 	{"net_master1", ""},
-@@ -1050,6 +1061,12 @@
- 	myDriverLevel = net_driverlevel;
- 
- 	Cmd_AddCommand ("net_stats", NET_Stats_f);
-+	Cvar_RegisterVariable (&sv_public); // overlay 0034, see the declaration
-+	// overlay 0034: dedicated servers only — a client never advertises a download
-+	// URL, and keeping the cvar out of the client keeps its serverinfo exactly as
-+	// it was.
-+	if (isDedicated)
-+		Cvar_RegisterVariable (&sv_dlurl);
- 
- 	if (safemode || COM_CheckParm ("-nolan"))
- 		return -1;
-@@ -1253,6 +1270,19 @@
- 			}
- 			MSG_WriteString (&net_message, va ("\\sv_maxclients\\%i", svs.maxclients));
- 			net_message.cursize--;
-+			/*
-+			 * vkquake-ios overlay 0034: getstatus carries the serverinfo string too,
-+			 * the way FTE's status reply does. It is public by definition (any
-+			 * client can read it with `serverinfo`), and it is how a server
-+			 * advertises sv_dlURL to a client that has not joined yet — which is
-+			 * what the iOS mod downloader asks for, and what lets the simulator
-+			 * harness stand a vkQuake dedicated server in for an FTE one.
-+			 */
-+			if (full && svs.serverinfo[0] == '\\' && strlen (svs.serverinfo) < 1024)
-+			{
-+				MSG_WriteString (&net_message, svs.serverinfo);
-+				net_message.cursize--;
-+			}
- 			if (*cookie)
- 			{
- 				MSG_WriteString (&net_message, va ("\\challenge\\%s", cookie));
---- a/meson.build
-+++ b/meson.build
-@@ -234,6 +234,9 @@
-     # (scripts/build-sim.sh, scripts/build-ios.sh) and a conditional entry here
-     # would silently drop the file from the device build.
-     'Quake/cl_mapdl.c',
-+    # vkquake-ios overlay 0034 (MOD-DL): missing mod content. Same rule as above:
-+    # #ifdef VKQ_IOS inside, listed unconditionally.
-+    'Quake/cl_moddl.c',
-     'Quake/cl_parse.c',
-     'Quake/cl_tent.c',
-     'Quake/cmd.c',
+diff --git a/Quake/client/cl_moddl.c b/Quake/client/cl_moddl.c
+new file mode 100644
+index 00000000..cb3d28e9
 --- /dev/null
-+++ b/Quake/cl_moddl.c
++++ b/Quake/client/cl_moddl.c
 @@ -0,0 +1,1562 @@
 +/*
 +Copyright (C) 1996-2001 Id Software, Inc.
@@ -398,7 +68,7 @@
 +// ============================================================================
 +
 +#include "quakedef.h"
-+#include "q_ctype.h"
++#include "core/q_ctype.h"
 +
 +#ifdef VKQ_IOS
 +
@@ -986,7 +656,7 @@
 +	if (mod_needs_switch ())
 +	{
 +		/*
-+		 * `game` FIRST, `connect` on a later frame. COM_SwitchGame appends
++		 * `game` FIRST, `connect` on a later frame. Host_SwitchGame appends
 +		 * "exec quake.rc" and "vid_unlock" to the command buffer; a connect queued
 +		 * in the same breath would run BEFORE them, inside the VID_Lock window and
 +		 * ahead of the new game's configs. Two frames is the buffer draining.
@@ -1896,19 +1566,218 @@
 +}
 +
 +#endif // VKQ_IOS
---- a/Quake/common.h
-+++ b/Quake/common.h
-@@ -487,6 +487,7 @@
-  * common.c because that is where miniz already lives (exactly one copy). Both
-  * refuse to write outside `boundary` and never overwrite an existing file. */
- int		 COM_UnzipToDir (const char *zippath, const char *destdir, const char *boundary, char *err, size_t errlen);
-+int		 COM_UnzipToDirMax (const char *zippath, const char *destdir, const char *boundary, long long maxbytes, char *err, size_t errlen);
- qboolean COM_FindExtractedFile (const char *root, const char *basename, char *out, size_t outlen);
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index d159c335..346b167f 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
+@@ -1573,6 +1573,7 @@ void CL_Init (void)
+ 	// mapdl_accept/cancel/status commands. Before the config exec (Host_Init runs
+ 	// CL_Init first), so the archived value restores.
+ 	CL_MapDownload_Init ();
++	CL_ModDownload_Init (); // overlay 0034
  #endif
  
---- a/Quake/common.c
-+++ b/Quake/common.c
-@@ -4402,6 +4402,15 @@
+ 	Cvar_RegisterVariable (&cl_name);
+diff --git a/Quake/client/client.h b/Quake/client/client.h
+index dce6c011..511ea201 100644
+--- a/Quake/client/client.h
++++ b/Quake/client/client.h
+@@ -388,6 +388,21 @@ qboolean	CL_MapDownload_Prompting (void);
+ qboolean	CL_MapDownload_Failed (void);
+ const char *CL_MapDownload_Line1 (void);
+ const char *CL_MapDownload_Line2 (void);
++
++// cl_moddl.c — vkquake-ios overlay 0034: fetch the MOD content (models, sounds)
++// a server precaches and we lack: the server's own sv_dlURL first, then the
++// curated mods/mod-sources.json table. Shares 0028's consent cvar, menu screen
++// and rejoin.
++void		CL_ModDownload_Init (void);
++void		CL_ModDownload_Frame (void);
++qboolean	CL_ModDownload_Begin (const char *missing, int nmodels, const char *servergamedir, const char *target);
++void		CL_ModDownload_Accept (void);
++void		CL_ModDownload_Cancel (void);
++qboolean	CL_ModDownload_Active (void);
++qboolean	CL_ModDownload_Prompting (void);
++qboolean	CL_ModDownload_Failed (void);
++const char *CL_ModDownload_Line1 (void);
++const char *CL_ModDownload_Line2 (void);
+ #endif
+ 
+ void SV_UpdateInfo (int edict, const char *keyname, const char *value);
+diff --git a/Quake/client/parse.c b/Quake/client/parse.c
+index 54281c9d..8c91c6e0 100644
+--- a/Quake/client/parse.c
++++ b/Quake/client/parse.c
+@@ -991,6 +991,50 @@ static double CL_ServerTimeFromWire (float sent)
+ 	return CLAMP (t - half, est, t + half);
+ }
+ 
++/*
++ * vkquake-ios (issue #8): the server answered with a protocol vkQuake has no
++ * parser for -- in practice DarkPlaces (DP7 = 3504), whose servers accept a
++ * NetQuake connect and only then say what they speak. Upstream raises a
++ * Host_Error, which on a phone is a wall of stack trace for what is simply "this
++ * server is not for this client". Say that in one line, put the reason on the
++ * join screen (like 0033's CCREP_REJECT path in cl_main.c) and end the game
++ * cleanly. Demo playback keeps upstream's error.
++ */
++static void CL_RefuseServerProtocol (int version)
++{
++	extern enum m_state_e m_return_state;
++	extern char			 m_return_reason[32];
++	char				 line[128];
++	int					 dp = 0;
++
++	if (version >= 3500 && version <= 3504)
++		dp = version - 3497; // DP3..DP7
++	else if (version == 96 || version == 97)
++		dp = version - 95; // DP1, DP2
++	if (dp)
++	{
++		q_snprintf (line, sizeof (line), "This server uses the DarkPlaces protocol (%i), which vkQuake cannot join.", dp);
++		q_strlcpy (m_return_reason, "DarkPlaces protocol: can't join", sizeof (m_return_reason));
++	}
++	else
++	{
++		q_snprintf (line, sizeof (line), "This server uses protocol %i, which vkQuake cannot join.", version);
++		q_snprintf (m_return_reason, sizeof (m_return_reason), "Unsupported protocol %i", version);
++	}
++	Con_Printf ("\n%s\n", line);
++	key_dest = key_menu;
++	m_state = (m_return_state == m_slist || m_return_state == m_lanconfig) ? m_return_state : m_main;
++	IN_Deactivate (true);
++	// Host_Connect_f raised the loading plaque; with it up nothing (the menu
++	// included) is drawn until its 60 s "load failed" timeout.
++	SCR_EndLoadingPlaque ();
++	// A join leaves the demo loop for good; without this, Host_EndGame would start
++	// the next attract demo over the menu when the loop was armed (+connect at
++	// launch runs before quake.rc's startdemos).
++	cls.demonum = -1;
++	Host_EndGame ("%s\n", line);
++}
++
+ /*
+ ==================
+ CL_ParseServerInfo
+@@ -1053,6 +1097,8 @@ static void CL_ParseServerInfo (void)
+ 	if (i != PROTOCOL_NETQUAKE && i != PROTOCOL_FITZQUAKE && i != PROTOCOL_RMQ)
+ 	{
+ 		Con_Printf ("\n"); // because there's no newline after serverinfo print
++		if (!cls.demoplayback)
++			CL_RefuseServerProtocol (i); // vkquake-ios (issue #8): no stack trace
+ 		Host_Error ("Server returned version %i, not %i or %i or %i", i, PROTOCOL_NETQUAKE, PROTOCOL_FITZQUAKE, PROTOCOL_RMQ);
+ 	}
+ 	cl.protocol = i;
+@@ -1196,10 +1242,68 @@ static void CL_ParseServerInfo (void)
+ 	 * of this failure in the wild — and naming the first missing file is what makes
+ 	 * the message actionable.
+ 	 */
++#ifdef VKQ_IOS
++	/*
++	 * vkquake-ios overlay 0034 (MOD-DL) — MISSING MOD CONTENT.
++	 *
++	 * Before 0026's per-file loop below: sweep the WHOLE precache list once. If
++	 * any non-map MODEL is missing (the fatal case — a missing sound only warns),
++	 * this is a mod server and the mod downloader gets the full picture: every
++	 * missing model, map and sound, plus the server's gamedir when it sent one.
++	 * The list is collected here because this is the only point where all of it
++	 * is known and nothing has been loaded yet.
++	 *
++	 * When this fires, 0028's map flow is skipped (modelgap below): fetching the
++	 * map of a mod server whose models we cannot get would be a wasted download
++	 * followed by the same failure. The mod flow adds the map to its own plan.
++	 */
++	qboolean modelgap = false;
++	{
++		static char moddl_missing[16384];
++		int			nmodelgap = 0;
++		size_t		used = 0;
++		moddl_missing[0] = 0;
++		for (i = 1; i < nummodels; i++)
++		{
++			if (model_precache[i][0] == '*' || COM_FileExists (model_precache[i], NULL))
++				continue;
++			if (q_strncasecmp (model_precache[i], "maps/", 5))
++			{
++				modelgap = true;
++				nmodelgap++;
++			}
++			if (used + strlen (model_precache[i]) + 2 < sizeof (moddl_missing))
++				used += q_snprintf (moddl_missing + used, sizeof (moddl_missing) - used, "%s\n", model_precache[i]);
++		}
++		if (modelgap)
++		{
++			for (i = 1; i < numsounds; i++)
++			{
++				const char *sp = va ("sound/%s", sound_precache[i]);
++				if (COM_FileExists (sp, NULL))
++					continue;
++				if (used + strlen (sp) + 2 < sizeof (moddl_missing))
++					used += q_snprintf (moddl_missing + used, sizeof (moddl_missing) - used, "%s\n", sp);
++			}
++			if (CL_ModDownload_Begin (moddl_missing, nmodelgap, gamedir, cl_connect_target))
++			{
++				// The menu screen is already up; same clean teardown as 0028.
++				Host_EndGame ("Fetching content this server needs\n");
++			}
++		}
++	}
++#endif
++
+ 	for (i = 1; i < nummodels; i++)
+ 	{
+ 		if (model_precache[i][0] == '*') // inline bmodels live inside the world
+ 			continue;
++#ifdef VKQ_IOS
++		// overlay 0034: on a mod server, name the missing MODEL (and its mod), not
++		// the map that happens to be precache slot 1.
++		if (modelgap && !q_strncasecmp (model_precache[i], "maps/", 5))
++			continue;
++#endif
+ 		if (!COM_FileExists (model_precache[i], NULL))
+ 		{
+ 			extern qboolean	     m_return_onerror;
+@@ -1229,7 +1333,7 @@ static void CL_ParseServerInfo (void)
+ 			 * a missing map needs — that path re-enters here with no menu
+ 			 * interaction behind it, and cl_connect_target still holds the address.
+ 			 */
+-			if (ismap && CL_MapDownload_Begin (model_precache[i], gamedir, cl_connect_target))
++			if (ismap && !modelgap && CL_MapDownload_Begin (model_precache[i], gamedir, cl_connect_target))
+ 			{
+ 				// The menu screen and key_dest are already set by the downloader.
+ 				// Host_EndGame, not Host_Error, for R6.5's reasons (see below).
+@@ -2057,7 +2161,11 @@ void CL_ParseServerMessage (void)
+ 			i = MSG_ReadLong ();
+ 			// johnfitz -- support multiple protocols
+ 			if (i != PROTOCOL_NETQUAKE && i != PROTOCOL_FITZQUAKE && i != PROTOCOL_RMQ)
++			{
++				if (!cls.demoplayback)
++					CL_RefuseServerProtocol (i); // vkquake-ios (issue #8)
+ 				Host_Error ("Server returned version %i, not %i or %i or %i", i, PROTOCOL_NETQUAKE, PROTOCOL_FITZQUAKE, PROTOCOL_RMQ);
++			}
+ 			cl.protocol = i;
+ 			// johnfitz
+ 			break;
+@@ -2108,6 +2216,14 @@ void CL_ParseServerMessage (void)
+ 				if (!Cmd_ExecuteString (str + 2, src_server))
+ 					Con_DPrintf ("Server sent unknown command %s\n", Cmd_Argv (0));
+ 			}
++			else if (!q_strncasecmp (str, "cl_serverextension_download ", 28) && !strchr (str, ';') && (!strchr (str, '\n') || !strchr (str, '\n')[1]))
++			{
++				// vkquake-ios (issue #8): DarkPlaces sends this WITHOUT the "//" that
++				// marks a server command, so it reached the console buffer, where the
++				// server-command no-op registered in CL_Init is not visible, and
++				// printed "Unknown command". It is only an offer to send downloads.
++				Con_DPrintf2 ("Ignoring stufftext: %s", str);
++			}
+ 			else
+ 				Cbuf_AddText (str);
+ 			break;
+diff --git a/Quake/core/common.c b/Quake/core/common.c
+index 215fe2b6..73ba9cd4 100644
+--- a/Quake/core/common.c
++++ b/Quake/core/common.c
+@@ -3854,6 +3854,15 @@ Returns the number of files written, or -1 with a reason in `err`.
  ================
  */
  int COM_UnzipToDir (const char *zippath, const char *destdir, const char *boundary, char *err, size_t errlen)
@@ -1924,7 +1793,7 @@
  {
  #ifdef USE_SDL3
  	SDL_IOStream *rw = SDL_IOFromFile (zippath, "rb");
-@@ -4443,6 +4452,26 @@
+@@ -3895,6 +3904,26 @@ int COM_UnzipToDir (const char *zippath, const char *destdir, const char *bounda
  	}
  
  	count = mz_zip_reader_get_num_files (&ar);
@@ -1951,3 +1820,154 @@
  	for (i = 0; i < count; i++)
  	{
  		mz_zip_archive_file_stat st;
+diff --git a/Quake/core/common.h b/Quake/core/common.h
+index 0533059f..4003e51c 100644
+--- a/Quake/core/common.h
++++ b/Quake/core/common.h
+@@ -427,6 +427,7 @@ size_t COM_SanitizeDescriptionString (char *dst, size_t dstsize, const char *src
+  * common.c because that is where miniz already lives (exactly one copy). Both
+  * refuse to write outside `boundary` and never overwrite an existing file. */
+ int		 COM_UnzipToDir (const char *zippath, const char *destdir, const char *boundary, char *err, size_t errlen);
++int		 COM_UnzipToDirMax (const char *zippath, const char *destdir, const char *boundary, long long maxbytes, char *err, size_t errlen);
+ qboolean COM_FindExtractedFile (const char *root, const char *basename, char *out, size_t outlen);
+ #endif
+ 
+diff --git a/Quake/host/host.c b/Quake/host/host.c
+index eb037eb0..3e8605a7 100644
+--- a/Quake/host/host.c
++++ b/Quake/host/host.c
+@@ -1342,6 +1342,7 @@ static void _Host_Frame (double time)
+ 	 * a network stall. It costs one predicate per frame while idle.
+ 	 */
+ 	CL_MapDownload_Frame ();
++	CL_ModDownload_Frame (); // overlay 0034, same reasoning
+ #endif
+ 
+ 	NET_Poll ();
+diff --git a/Quake/menu/menu.c b/Quake/menu/menu.c
+index cb8ce19c..9af6bac3 100644
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -4938,6 +4938,8 @@ static int M_MapDownload_Rows (void)
+ {
+ 	// Prompt: Download / Cancel. Anything else: a single row, which is Cancel
+ 	// while work is in flight and Back once it has failed.
++	if (CL_ModDownload_Active ()) // overlay 0034 shares this screen
++		return CL_ModDownload_Prompting () ? 2 : 1;
+ 	return CL_MapDownload_Prompting () ? 2 : 1;
+ }
+ 
+@@ -4945,15 +4947,16 @@ static void M_MapDownload_Draw (cb_context_t *cbx)
+ {
+ 	qpic_t	 *p;
+ 	const int rows = M_MapDownload_Rows ();
+-	qboolean  failed = CL_MapDownload_Failed ();
++	const qboolean mod = CL_ModDownload_Active (); // overlay 0034
++	qboolean	   failed = mod ? CL_ModDownload_Failed () : CL_MapDownload_Failed ();
+ 
+ 	p = Draw_CachePic ("gfx/p_multi.lmp");
+ 	M_DrawPic (cbx, (320 - p->width) / 2, 4, p);
+ 
+-	M_PrintWhite (cbx, 40, 48, "This server needs a map");
+-	M_PrintWhite (cbx, 40, 56, "you do not have:");
+-	M_Print (cbx, 40, 72, CL_MapDownload_Line1 ());
+-	M_Print (cbx, 40, 84, CL_MapDownload_Line2 ());
++	M_PrintWhite (cbx, 40, 48, mod ? "This server needs mod" : "This server needs a map");
++	M_PrintWhite (cbx, 40, 56, mod ? "content you do not have:" : "you do not have:");
++	M_Print (cbx, 40, 72, mod ? CL_ModDownload_Line1 () : CL_MapDownload_Line1 ());
++	M_Print (cbx, 40, 84, mod ? CL_ModDownload_Line2 () : CL_MapDownload_Line2 ());
+ 
+ 	M_Mouse_UpdateListCursor (&mapdl_cursor, 40, 320, MAPDL_TOP_Y, CHARACTER_SIZE, rows, 0);
+ 	if (mapdl_cursor >= rows)
+@@ -4982,7 +4985,7 @@ static void M_MapDownload_Key (int key)
+ 		// Escape is CANCEL in every state, which is what makes this screen safe to
+ 		// land on: the worst case is exactly overlay 0026's behaviour.
+ 		S_LocalSound ("misc/menu1.wav");
+-		Cbuf_AddText ("mapdl_cancel\n");
++		Cbuf_AddText (CL_ModDownload_Active () ? "moddl_cancel\n" : "mapdl_cancel\n");
+ 		break;
+ 
+ 	case K_DOWNARROW:
+@@ -5003,9 +5006,9 @@ static void M_MapDownload_Key (int key)
+ 	case K_ABUTTON:
+ 		m_entersound = true;
+ 		if (rows == 2 && mapdl_cursor == 0)
+-			Cbuf_AddText ("mapdl_accept\n");
++			Cbuf_AddText (CL_ModDownload_Active () ? "moddl_accept\n" : "mapdl_accept\n");
+ 		else
+-			Cbuf_AddText ("mapdl_cancel\n");
++			Cbuf_AddText (CL_ModDownload_Active () ? "moddl_cancel\n" : "mapdl_cancel\n");
+ 		break;
+ 
+ 	default:
+diff --git a/Quake/net/datagram.c b/Quake/net/datagram.c
+index c7198207..ca4da9cf 100644
+--- a/Quake/net/datagram.c
++++ b/Quake/net/datagram.c
+@@ -49,7 +49,18 @@ static int droppedDatagrams;
+ // ccreq_server_info requests. we are not visible to DarkPlaces users - dp does not support fitz666 so that's not a viable option, at least by default, feel
+ // free to switch the order if you also change sv_protocol back to 15.
+ cvar_t sv_reportheartbeats = {"sv_reportheartbeats", "0"};
+-cvar_t sv_public = {"sv_public", NULL};
++// vkquake-ios overlay 0034: upstream declares sv_public but never registers it,
++// so its value is always 0 — no master heartbeats AND no getinfo/getstatus
++// answers, ever. Registered here with the same default ("0": behaviour unchanged)
++// so an operator can opt in: 1 = public (heartbeats + status), -1 = answer
++// status queries without advertising to the masters (what the simulator's
++// fixture server uses, so it never lists itself publicly).
++cvar_t sv_public = {"sv_public", "0", CVAR_NONE};
++// overlay 0034: the FTE/DarkPlaces download-URL convention, server side. FTE's
++// sv_dlURL is a CVAR_SERVERINFO cvar (alias sv_curl_defaulturl); a client
++// fetches <sv_dlURL>/<gamedir>/<path> for content it lacks. Empty (the default)
++// advertises nothing. The iOS client reads it from getstatus.
++cvar_t sv_dlurl = {"sv_dlURL", "", CVAR_SERVERINFO};
+ cvar_t com_protocolname = {"com_protocolname", "FTE-Quake DarkPlaces-Quake"};
+ cvar_t net_masters[] = {
+ 	{"net_master1", ""},
+@@ -1050,6 +1061,12 @@ int Datagram_Init (void)
+ 	myDriverLevel = net_driverlevel;
+ 
+ 	Cmd_AddCommand ("net_stats", NET_Stats_f);
++	Cvar_RegisterVariable (&sv_public); // overlay 0034, see the declaration
++	// overlay 0034: dedicated servers only — a client never advertises a download
++	// URL, and keeping the cvar out of the client keeps its serverinfo exactly as
++	// it was.
++	if (isDedicated)
++		Cvar_RegisterVariable (&sv_dlurl);
+ 
+ 	if (safemode || COM_CheckParm ("-nolan"))
+ 		return -1;
+@@ -1253,6 +1270,19 @@ static void _Datagram_ServerControlPacket (sys_socket_t acceptsock, struct qsock
+ 			}
+ 			MSG_WriteString (&net_message, va ("\\sv_maxclients\\%i", svs.maxclients));
+ 			net_message.cursize--;
++			/*
++			 * vkquake-ios overlay 0034: getstatus carries the serverinfo string too,
++			 * the way FTE's status reply does. It is public by definition (any
++			 * client can read it with `serverinfo`), and it is how a server
++			 * advertises sv_dlURL to a client that has not joined yet — which is
++			 * what the iOS mod downloader asks for, and what lets the simulator
++			 * harness stand a vkQuake dedicated server in for an FTE one.
++			 */
++			if (full && svs.serverinfo[0] == '\\' && strlen (svs.serverinfo) < 1024)
++			{
++				MSG_WriteString (&net_message, svs.serverinfo);
++				net_message.cursize--;
++			}
+ 			if (*cookie)
+ 			{
+ 				MSG_WriteString (&net_message, va ("\\challenge\\%s", cookie));
+diff --git a/meson.build b/meson.build
+index 7fd91f53..402793ee 100644
+--- a/meson.build
++++ b/meson.build
+@@ -239,6 +239,9 @@ srcs = [
+     # (scripts/build-sim.sh, scripts/build-ios.sh) and a conditional entry here
+     # would silently drop the file from the device build.
+     'Quake/client/cl_mapdl.c',
++    # vkquake-ios overlay 0034 (MOD-DL): missing mod content. Same rule as above:
++    # #ifdef VKQ_IOS inside, listed unconditionally.
++    'Quake/client/cl_moddl.c',
+     'Quake/client/parse.c',
+     'Quake/client/statusbar.c',
+     'Quake/client/temp_entities.c',

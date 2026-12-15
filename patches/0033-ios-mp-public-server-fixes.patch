@@ -1,212 +1,8 @@
---- a/Quake/cl_parse.c
-+++ b/Quake/cl_parse.c
-@@ -621,13 +621,15 @@
- 		}
- 	}
- }
-+
-+static double CL_ServerTimeFromWire (float sent); // vkquake-ios issue #8
- 
- static void CLFTE_ParseEntitiesUpdate (void)
- {
- 	int		  newnum;
- 	qboolean  removeflag;
- 	entity_t *ent;
--	float	  newtime;
-+	double	  newtime;
- 
- 	// so the server can know when we got it, and guess which frames we didn't get
- 	if (cls.netcon && cl.ackframes_count < countof (cl.ackframes))
-@@ -641,7 +643,7 @@
- 		cl.ackedmovemessages = seq;
- 	}
- 
--	newtime = MSG_ReadFloat ();
-+	newtime = CL_ServerTimeFromWire (MSG_ReadFloat ()); // vkquake-ios issue #8
- 	if (newtime != cl.mtime[0])
- 	{ // don't mess up lerps if the server is splitting entities into multiple packets.
- 		cl.mtime[1] = cl.mtime[0];
-@@ -914,7 +916,48 @@
- 	SZ_Clear (&cls.message);
- }
- #endif
-+
-+/*
-+ * vkquake-ios (issue #8): svc_time is a 32-bit float. A server whose map has run
-+ * for weeks (an empty server never changes level) sends a time whose float
-+ * granularity is coarse: >= 2^21 s (24 days) it is 0.25 s, >= 2^22 s 0.5 s. Every
-+ * update in between repeats the same time, so CL_LerpPoint pins cl.time to it and
-+ * everything clocked by cl.time -- sky scroll, entity lerp, view bob -- steps at
-+ * 2-4 Hz while the renderer runs at 120 fps. Measured on "CSH NetQuake"
-+ * (svc_time 2568646.5, 4 distinct times per second).
-+ *
-+ * Rebuild the missing fraction from our own clock: carry the previous server time
-+ * forward by the local time since that packet, and keep it inside the rounding
-+ * interval of the float the server actually sent. Fine-grained times (anything a
-+ * map younger than ~36 hours produces, ulp < 1/64 s) and all demo playback pass
-+ * through untouched.
-+ */
-+static double cl_svctime_realtime; // realtime at which the server time last advanced
-+
-+static double CL_ServerTimeFromWire (float sent)
-+{
-+	const double t = sent;
-+	const double half = ((double)nextafterf (sent, INFINITY) - t) * 0.5;
-+	const double prev = cl.mtime[0];
-+	const double elapsed = realtime - cl_svctime_realtime;
-+	double		 est;
- 
-+	if (half < (0.5 / 64.0) || cls.demoplayback || cls.timedemo || prev <= 0.0 || elapsed > 1.0)
-+	{
-+		cl_svctime_realtime = realtime;
-+		return t; // fine-grained (or no history): exactly as upstream
-+	}
-+	if (elapsed <= 0.0)
-+		return prev; // another packet in the same client frame (split update)
-+	cl_svctime_realtime = realtime;
-+	est = prev + elapsed;
-+	// the server's real clock lies within the rounding interval of what it sent
-+	return CLAMP (t - half, est, t + half);
-+}
-+
-+// vkquake-ios (issue #8): a .bsp model precache arrived after R_NewMap ran
-+static qboolean cl_late_bmodel_precache;
-+
- /*
- ==================
- CL_ParseServerInfo
-@@ -945,6 +988,7 @@
- 	// wipe the client_state_t struct
- 	//
- 	CL_ClearState ();
-+	cl_late_bmodel_precache = false;
- 
- 	if (sv.loadgame)
- 		V_StopPitchDrift ();
-@@ -1162,7 +1206,18 @@
- #endif
- 
- 			Con_Printf ("\nThis server is running %s \"%s\", which you do not have.\n", ismap ? "a map" : "a model", missing);
--			Con_Printf ("vkQuake cannot download game content from servers; you need the file installed.\n\n");
-+			// vkquake-ios (issue #8): the old second line said downloads are impossible,
-+			// which reads as a bug now that 0028 fetches maps. Say what actually applies.
-+			if (!ismap && *gamedir && !COM_GameDirMatches (gamedir))
-+				Con_Printf ("It belongs to the mod \"%s\". Install that mod's folder next to id1 to join.\n\n", gamedir);
-+			else if (!ismap)
-+				Con_Printf ("Models and mods are not downloaded automatically; install the mod to join.\n\n");
-+			else
-+#ifdef VKQ_IOS
-+				Con_Printf ("The map could not be fetched automatically (see the mapdl lines above).\n\n");
-+#else
-+				Con_Printf ("vkQuake cannot download game content from servers; you need the file installed.\n\n");
-+#endif
- 
- 			// m_return_reason is 32 bytes and is drawn at y=148 on the join screens,
- 			// which is exactly where "No Response" already appears — so this failure
-@@ -1722,8 +1777,32 @@
- 	case 0: // models
- 		if (index < MAX_MODELS)
- 		{
--			cl.model_precache[index] = Mod_ForName (name, false);
--			// FIXME: if its a bsp model, generate lightmaps.
-+			qmodel_t *m = Mod_ForName (name, false);
-+			qboolean  known = false; // already in the list R_NewMap built from (e.g. a resend)
-+			for (int k = 1; m && k < MAX_MODELS && !known; k++)
-+				known = (cl.model_precache[k] == m);
-+			cl.model_precache[index] = m;
-+			/*
-+			 * vkquake-ios (issue #8): FTE servers send EVERY model precache this way,
-+			 * after svc_serverinfo -- so after R_NewMap has already built lightmaps and
-+			 * the bmodel vertex buffer from cl.model_precache[]. A late .bsp
-+			 * (maps/b_bh25.bsp health box, b_shell0, ...) is then drawn with
-+			 * lightmaptexturenum -1: lightmaps[-1].texture == NULL and MoltenVK
-+			 * dereferences &NULL->descriptor_set (SIGSEGV at 0xd8) on the first frame.
-+			 * During signon nothing has been drawn or linked yet, so rebuild the brush
-+			 * data once at the next svc_signonnum. After signon, refuse the model
-+			 * (entity invisible) rather than crash.
-+			 */
-+			if (m && m->type == mod_brush && name[0] != '*' && m != cl.worldmodel && !known)
-+			{
-+				if (cls.signon < SIGNONS)
-+					cl_late_bmodel_precache = true;
-+				else
-+				{
-+					Con_Warning ("late brush model precache \"%s\" after signon; not drawn\n", name);
-+					cl.model_precache[index] = NULL;
-+				}
-+			}
- 			// FIXME: update static entities with that modelindex
- 		}
- 		break;
-@@ -1948,8 +2027,11 @@
- 			break;
- 
- 		case svc_time:
-+		{
-+			const double t = CL_ServerTimeFromWire (MSG_ReadFloat ());
- 			cl.mtime[1] = cl.mtime[0];
--			cl.mtime[0] = MSG_ReadFloat ();
-+			cl.mtime[0] = t;
-+		}
- 			if (cl.protocol_pext2 & PEXT2_PREDINFO)
- 				MSG_ReadShort (); // input sequence ack.
- 			break;
-@@ -2075,7 +2157,13 @@
- 		case svc_updatename:
- 			i = MSG_ReadByte ();
- 			if (i >= cl.maxclients)
--				Host_Error ("CL_ParseServerMessage: svc_updatename > MAX_SCOREBOARD");
-+			{
-+				// vkquake-ios (issue #8): FTE can deliver scoreboard updates before
-+				// svc_serverinfo (cl.maxclients still 0). Discard, don't disconnect.
-+				Con_DPrintf ("svc_updatename for slot %i of %i ignored\n", i, cl.maxclients);
-+				MSG_ReadString ();
-+				break;
-+			}
- 			q_strlcpy (cl.scores[i].name, MSG_ReadString (), MAX_SCOREBOARDNAME);
- 			Info_SetKey (cl.scores[i].userinfo, sizeof (cl.scores[i].userinfo), "name", cl.scores[i].name);
- 			break;
-@@ -2083,14 +2171,22 @@
- 		case svc_updatefrags:
- 			i = MSG_ReadByte ();
- 			if (i >= cl.maxclients)
--				Host_Error ("CL_ParseServerMessage: svc_updatefrags > MAX_SCOREBOARD");
-+			{
-+				Con_DPrintf ("svc_updatefrags for slot %i of %i ignored\n", i, cl.maxclients); // issue #8
-+				MSG_ReadShort ();
-+				break;
-+			}
- 			cl.scores[i].frags = MSG_ReadShort ();
- 			break;
- 
- 		case svc_updatecolors:
- 			i = MSG_ReadByte ();
- 			if (i >= cl.maxclients)
--				Host_Error ("CL_ParseServerMessage: svc_updatecolors > MAX_SCOREBOARD");
-+			{
-+				Con_DPrintf ("svc_updatecolors for slot %i of %i ignored\n", i, cl.maxclients); // issue #8
-+				MSG_ReadByte ();
-+				break;
-+			}
- 			cl.scores[i].colors = MSG_ReadByte ();
- 			CL_NewTranslation (i);
- 			Info_SetKey (cl.scores[i].userinfo, sizeof (cl.scores[i].userinfo), "topcolor", va ("%d", cl.scores[i].colors >> 4));
-@@ -2134,6 +2230,12 @@
- 			if (i <= cls.signon)
- 				Host_Error ("Received signon %i when at %i", i, cls.signon);
- 			cls.signon = i;
-+			if (cl_late_bmodel_precache)
-+			{
-+				cl_late_bmodel_precache = false;
-+				R_NewMap ();		   // vkquake-ios (issue #8): include late .bsp precaches
-+				R_RebuildAllEfrags (); // R_NewMap unlinks static-entity efrags; relink any already parsed
-+			}
- 			// johnfitz -- if signonnum==2, signon packet has been fully parsed, so check for excessive static ents and efrags
- 			if (i == 2)
- 			{
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
-@@ -1001,7 +1001,29 @@
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index 66be0ce9..d159c335 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
+@@ -1013,7 +1013,29 @@ int CL_ReadFromServer (void)
  	{
  		ret = CL_GetMessage ();
  		if (ret == -1)
@@ -236,18 +32,167 @@
  		if (!ret)
  			break;
  
---- a/Quake/net_dgrm.c
-+++ b/Quake/net_dgrm.c
-@@ -510,6 +510,8 @@
+diff --git a/Quake/client/parse.c b/Quake/client/parse.c
+index 7c1864e5..54281c9d 100644
+--- a/Quake/client/parse.c
++++ b/Quake/client/parse.c
+@@ -658,12 +658,14 @@ void CL_UpdateBrushModels (void)
+ 	cl.brushmodels_changed = false;
+ }
  
++static double CL_ServerTimeFromWire (float sent); // vkquake-ios issue #8
++
+ static void CLFTE_ParseEntitiesUpdate (void)
+ {
+ 	int		  newnum;
+ 	qboolean  removeflag;
+ 	entity_t *ent;
+-	float	  newtime;
++	double	  newtime;
+ 
+ 	// so the server can know when we got it, and guess which frames we didn't get
+ 	if (cls.netcon && cl.ackframes_count < countof (cl.ackframes))
+@@ -677,7 +679,7 @@ static void CLFTE_ParseEntitiesUpdate (void)
+ 		cl.ackedmovemessages = seq;
+ 	}
+ 
+-	newtime = MSG_ReadFloat ();
++	newtime = CL_ServerTimeFromWire (MSG_ReadFloat ()); // vkquake-ios issue #8
+ 	if (newtime != cl.mtime[0])
+ 	{ // don't mess up lerps if the server is splitting entities into multiple packets.
+ 		cl.mtime[1] = cl.mtime[0];
+@@ -951,6 +953,44 @@ static void CL_KeepaliveMessage (void)
+ }
+ #endif
+ 
++/*
++ * vkquake-ios (issue #8): svc_time is a 32-bit float. A server whose map has run
++ * for weeks (an empty server never changes level) sends a time whose float
++ * granularity is coarse: >= 2^21 s (24 days) it is 0.25 s, >= 2^22 s 0.5 s. Every
++ * update in between repeats the same time, so CL_LerpPoint pins cl.time to it and
++ * everything clocked by cl.time -- sky scroll, entity lerp, view bob -- steps at
++ * 2-4 Hz while the renderer runs at 120 fps. Measured on "CSH NetQuake"
++ * (svc_time 2568646.5, 4 distinct times per second).
++ *
++ * Rebuild the missing fraction from our own clock: carry the previous server time
++ * forward by the local time since that packet, and keep it inside the rounding
++ * interval of the float the server actually sent. Fine-grained times (anything a
++ * map younger than ~36 hours produces, ulp < 1/64 s) and all demo playback pass
++ * through untouched.
++ */
++static double cl_svctime_realtime; // realtime at which the server time last advanced
++
++static double CL_ServerTimeFromWire (float sent)
++{
++	const double t = sent;
++	const double half = ((double)nextafterf (sent, INFINITY) - t) * 0.5;
++	const double prev = cl.mtime[0];
++	const double elapsed = realtime - cl_svctime_realtime;
++	double		 est;
++
++	if (half < (0.5 / 64.0) || cls.demoplayback || cls.timedemo || prev <= 0.0 || elapsed > 1.0)
++	{
++		cl_svctime_realtime = realtime;
++		return t; // fine-grained (or no history): exactly as upstream
++	}
++	if (elapsed <= 0.0)
++		return prev; // another packet in the same client frame (split update)
++	cl_svctime_realtime = realtime;
++	est = prev + elapsed;
++	// the server's real clock lies within the rounding interval of what it sent
++	return CLAMP (t - half, est, t + half);
++}
++
+ /*
+ ==================
+ CL_ParseServerInfo
+@@ -1198,7 +1238,18 @@ static void CL_ParseServerInfo (void)
+ #endif
+ 
+ 			Con_Printf ("\nThis server is running %s \"%s\", which you do not have.\n", ismap ? "a map" : "a model", missing);
+-			Con_Printf ("vkQuake cannot download game content from servers; you need the file installed.\n\n");
++			// vkquake-ios (issue #8): the old second line said downloads are impossible,
++			// which reads as a bug now that 0028 fetches maps. Say what actually applies.
++			if (!ismap && *gamedir && !COM_GameDirMatches (gamedir))
++				Con_Printf ("It belongs to the mod \"%s\". Install that mod's folder next to id1 to join.\n\n", gamedir);
++			else if (!ismap)
++				Con_Printf ("Models and mods are not downloaded automatically; install the mod to join.\n\n");
++			else
++#ifdef VKQ_IOS
++				Con_Printf ("The map could not be fetched automatically (see the mapdl lines above).\n\n");
++#else
++				Con_Printf ("vkQuake cannot download game content from servers; you need the file installed.\n\n");
++#endif
+ 
+ 			// m_return_reason is 32 bytes and is drawn at y=148 on the join screens,
+ 			// which is exactly where "No Response" already appears — so this failure
+@@ -1989,8 +2040,11 @@ void CL_ParseServerMessage (void)
+ 			break;
+ 
+ 		case svc_time:
++		{
++			const double t = CL_ServerTimeFromWire (MSG_ReadFloat ());
+ 			cl.mtime[1] = cl.mtime[0];
+-			cl.mtime[0] = MSG_ReadFloat ();
++			cl.mtime[0] = t;
++		}
+ 			if (cl.protocol_pext2 & PEXT2_PREDINFO)
+ 				MSG_ReadShort (); // input sequence ack.
+ 			break;
+@@ -2116,7 +2170,13 @@ void CL_ParseServerMessage (void)
+ 		case svc_updatename:
+ 			i = MSG_ReadByte ();
+ 			if (i >= cl.maxclients)
+-				Host_Error ("CL_ParseServerMessage: svc_updatename > MAX_SCOREBOARD");
++			{
++				// vkquake-ios (issue #8): FTE can deliver scoreboard updates before
++				// svc_serverinfo (cl.maxclients still 0). Discard, don't disconnect.
++				Con_DPrintf ("svc_updatename for slot %i of %i ignored\n", i, cl.maxclients);
++				MSG_ReadString ();
++				break;
++			}
+ 			q_strlcpy (cl.scores[i].name, MSG_ReadString (), MAX_SCOREBOARDNAME);
+ 			Info_SetKey (cl.scores[i].userinfo, sizeof (cl.scores[i].userinfo), "name", cl.scores[i].name);
+ 			break;
+@@ -2124,14 +2184,22 @@ void CL_ParseServerMessage (void)
+ 		case svc_updatefrags:
+ 			i = MSG_ReadByte ();
+ 			if (i >= cl.maxclients)
+-				Host_Error ("CL_ParseServerMessage: svc_updatefrags > MAX_SCOREBOARD");
++			{
++				Con_DPrintf ("svc_updatefrags for slot %i of %i ignored\n", i, cl.maxclients); // issue #8
++				MSG_ReadShort ();
++				break;
++			}
+ 			cl.scores[i].frags = MSG_ReadShort ();
+ 			break;
+ 
+ 		case svc_updatecolors:
+ 			i = MSG_ReadByte ();
+ 			if (i >= cl.maxclients)
+-				Host_Error ("CL_ParseServerMessage: svc_updatecolors > MAX_SCOREBOARD");
++			{
++				Con_DPrintf ("svc_updatecolors for slot %i of %i ignored\n", i, cl.maxclients); // issue #8
++				MSG_ReadByte ();
++				break;
++			}
+ 			cl.scores[i].colors = MSG_ReadByte ();
+ 			CL_NewTranslation (i);
+ 			Info_SetKey (cl.scores[i].userinfo, sizeof (cl.scores[i].userinfo), "topcolor", va ("%d", cl.scores[i].colors >> 4));
+diff --git a/Quake/net/datagram.c b/Quake/net/datagram.c
+index f305feb9..c7198207 100644
+--- a/Quake/net/datagram.c
++++ b/Quake/net/datagram.c
+@@ -511,6 +511,8 @@ qsocket_t *Datagram_GetAnyMessage (void)
  	return NULL;
  }
-+
-+char net_reject_reason[64]; // vkquake-ios (issue #8): set when the peer sends CCREP_REJECT
  
++char net_reject_reason[64]; // vkquake-ios (issue #8): set when the peer sends CCREP_REJECT
++
  int Datagram_GetMessage (qsocket_t *sock)
  {
-@@ -559,7 +561,30 @@
+ 	unsigned int	 length;
+@@ -559,7 +561,30 @@ int Datagram_GetMessage (qsocket_t *sock)
  		length &= NETFLAG_LENGTH_MASK;
  
  		if (flags & NETFLAG_CTL)
@@ -278,7 +223,7 @@
  
  		sequence = BigLong (packetBuffer.sequence);
  		packetsReceived++;
-@@ -1908,6 +1933,21 @@
+@@ -1908,6 +1933,21 @@ static qboolean _Datagram_SearchForHosts (qboolean xmit)
  				Info_ReadKey (info, "sv_maxclients", tmp, sizeof (tmp));
  				hostcache[n].maxusers = atoi (tmp);
  				Info_ReadKey (info, "protocol", tmp, sizeof (tmp));
@@ -300,12 +245,12 @@
  				if (atoi (tmp) != NET_PROTOCOL_VERSION)
  				{
  					q_strlcpy (hostcache[n].cname, hostcache[n].name, sizeof (hostcache[n].cname));
-@@ -2089,6 +2129,8 @@
- 	double			 start_time;
+@@ -2090,6 +2130,8 @@ static qsocket_t *_Datagram_Connect (struct qsockaddr *serveraddr)
  	int				 control;
  	const char		*reason;
-+
-+	net_reject_reason[0] = 0; // vkquake-ios (issue #8): no stale refusal from an earlier server
  
++	net_reject_reason[0] = 0; // vkquake-ios (issue #8): no stale refusal from an earlier server
++
  	newsock = dfunc.Open_Socket (0);
  	if (newsock == INVALID_SOCKET)
+ 		return NULL;

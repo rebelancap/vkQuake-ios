@@ -1,6 +1,8 @@
---- a/Quake/host.c
-+++ b/Quake/host.c
-@@ -350,6 +350,13 @@
+diff --git a/Quake/host/host.c b/Quake/host/host.c
+index 3e8605a7..b3838628 100644
+--- a/Quake/host/host.c
++++ b/Quake/host/host.c
+@@ -352,6 +352,13 @@ void Host_Version_f (void)
  	const char *build_str_suffix = "";
  #endif
  	Con_Printf ("Exe: %s %s %s\n", __TIME__, __DATE__, build_str_suffix);
@@ -14,9 +16,11 @@
  }
  
  /* cvar callback functions : */
---- a/Quake/in_sdl.c
-+++ b/Quake/in_sdl.c
-@@ -368,6 +368,8 @@
+diff --git a/Quake/input/sdl.c b/Quake/input/sdl.c
+index a95472f4..f655d1b0 100644
+--- a/Quake/input/sdl.c
++++ b/Quake/input/sdl.c
+@@ -368,6 +368,8 @@ static void IN_MouseDiag_f (void)
  	extern void	   VKQ_iOS_MouseDiag (void);
  	SDL_Window	   *win = SDL3_GET_WINDOW;
  	SDL_WindowFlags f = win ? SDL_GetWindowFlags (win) : 0;

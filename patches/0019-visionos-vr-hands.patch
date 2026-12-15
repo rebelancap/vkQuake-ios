@@ -1,7 +1,7 @@
-diff --git a/Quake/cl_main.c b/Quake/cl_main.c
-index 38a44311..41c0a4c3 100644
---- a/Quake/cl_main.c
-+++ b/Quake/cl_main.c
+diff --git a/Quake/client/client.c b/Quake/client/client.c
+index 53371e91..6765e909 100644
+--- a/Quake/client/client.c
++++ b/Quake/client/client.c
 @@ -762,6 +762,19 @@ void CL_RelinkEntities (void)
  			AngleVectors (ent->angles, fv, rv, uv);
  
@@ -22,7 +22,7 @@ index 38a44311..41c0a4c3 100644
  			dl->radius = 200 + (COM_Rand () & 31);
  			dl->minlight = 32;
  			dl->die = cl.time + 0.1;
-@@ -1048,7 +1061,12 @@ void CL_AccumulateCmd (void)
+@@ -1064,7 +1077,12 @@ void CL_AccumulateCmd (void)
  	// then sees ordinary view angles and stock progs, mods and multiplayer all
  	// aim where the player is looking. No-op outside VR.
  	{
@@ -35,7 +35,7 @@ index 38a44311..41c0a4c3 100644
  		VKQ_VR_ApplyHeadAim ();
  	}
  #endif
-@@ -1079,6 +1097,18 @@ void CL_SendCmd (void)
+@@ -1095,6 +1113,18 @@ void CL_SendCmd (void)
  	cmd.servertime = cl.time;
  	cmd.seconds = cmd.servertime - cl.pendingcmd.servertime;
  
@@ -54,7 +54,7 @@ index 38a44311..41c0a4c3 100644
  	CL_FinishMove (&cmd);
  
  	if (cls.signon == SIGNONS)
-@@ -1380,6 +1410,17 @@ void CL_Init (void)
+@@ -1396,6 +1426,17 @@ void CL_Init (void)
  	CL_InitTEnts ();
  
  	cmd_function_t *cmd;
@@ -72,10 +72,10 @@ index 38a44311..41c0a4c3 100644
  
  	Cvar_RegisterVariable (&cl_name);
  	Cvar_RegisterVariable (&cl_topcolor);
-diff --git a/Quake/cl_tent.c b/Quake/cl_tent.c
-index d995d8a3..87ae264c 100644
---- a/Quake/cl_tent.c
-+++ b/Quake/cl_tent.c
+diff --git a/Quake/client/temp_entities.c b/Quake/client/temp_entities.c
+index 73232e32..560ea728 100644
+--- a/Quake/client/temp_entities.c
++++ b/Quake/client/temp_entities.c
 @@ -366,6 +366,19 @@ void CL_UpdateTEnts (void)
  		if (b->entity == cl.viewentity && cl.entities)
  		{
@@ -96,11 +96,266 @@ index d995d8a3..87ae264c 100644
  		}
  
  		// calculate pitch and yaw
-diff --git a/Quake/gl_rmain.c b/Quake/gl_rmain.c
-index 5ef2309c..0692bd55 100644
---- a/Quake/gl_rmain.c
-+++ b/Quake/gl_rmain.c
-@@ -678,8 +678,20 @@ R_DrawViewModel -- johnfitz -- gutted
+diff --git a/Quake/client/view.c b/Quake/client/view.c
+index 843c226b..461aaa84 100644
+--- a/Quake/client/view.c
++++ b/Quake/client/view.c
+@@ -485,6 +485,20 @@ void V_CalcBlend (void)
+ 		b = b * (1 - a2) + cl.cshifts[j].destcolor[2] * a2;
+ 	}
+ 
++#ifdef VKQ_VISIONOS
++	// vkquake-ios overlay 0019 (VR, charter A11): the damage/pickup flash is
++	// feedback, not a face-full of red. A full-strength polyblend across both
++	// eyes at arm's length is genuinely unpleasant in a way it never is on a
++	// screen, so VR scales it (default 0.5). The flash still happens — a player
++	// who cannot tell they are being hit is a worse problem.
++	{
++		extern int	 vkq_vr_active;
++		extern cvar_t vkqvr_flashscale;
++		if (vkq_vr_active)
++			a *= CLAMP (0.0f, vkqvr_flashscale.value, 1.0f);
++	}
++#endif
++
+ 	v_blend[0] = CLAMP (0.0f, r, 255.0f);
+ 	v_blend[1] = CLAMP (0.0f, g, 255.0f);
+ 	v_blend[2] = CLAMP (0.0f, b, 255.0f);
+@@ -866,6 +880,19 @@ void V_CalcRefdef (void)
+ 	else
+ 		oldz = ent->origin[2];
+ 
++#ifdef VKQ_VISIONOS
++	// vkquake-ios overlay 0019 (VR, charter A8): LAST, so it overrides every
++	// face-attached placement above (bob, the viewsize fudge, the stair-step
++	// smoothing) rather than fighting them — in VR the gun is an object in the
++	// room held in your hand, and none of those corrections apply to it.
++	// Returns false with no controller tracked, and everything above stands:
++	// that is exactly R1, so a gamepad player sees no change.
++	{
++		extern qboolean VKQ_VR_PlaceViewmodel (entity_t * v);
++		VKQ_VR_PlaceViewmodel (view);
++	}
++#endif
++
+ 	if (chase_active.value)
+ 		Chase_UpdateForDrawing (); // johnfitz
+ }
+diff --git a/Quake/input/sdl3.c b/Quake/input/sdl3.c
+index 48e3495d..82783fec 100644
+--- a/Quake/input/sdl3.c
++++ b/Quake/input/sdl3.c
+@@ -58,6 +58,43 @@ void IN_Rumble (uint16_t low_frequency, uint16_t high_frequency, uint32_t durati
+ 	if (joy_active_controller)
+ 		SDL_RumbleGamepad (joy_active_controller, low_frequency, high_frequency, duration_ms);
+ }
++#ifdef VKQ_VISIONOS
++/*
++================
++IN_VKQIgnoreSpatial -- vkquake-ios overlay 0019 (charter A10, trap ledger)
++
++visionOS 26 vends each PSVR2 Sense half as its own GCController once the app
++declares `SpatialGamepad`. SDL3's MFi backend adopts ANY GCController with a
++physical input profile (SDL_mfijoystick.m's generic branch), so without this the
++pair arrives as two half-gamepads, SDL opens the FIRST one it sees, and the
++player gets movement from one fist and nothing from the other.
++
++The filter asks the native backend — which is looking at the same GCController
++objects and can read `productCategory` — whether THIS SDL device is a spatial
++controller. Matched by SDL's own naming rule (vendorName, falling back to
++productCategory), because SDL exposes no handle back to the GCController and its
++generic MFi VID/PID is shared with every ordinary pad, so the blacklist hint
++cannot separate them.
++
++THE RULE THAT MATTERS (paid for in sm64coopdx 1.1.2.22): this removes NOTHING
++from the working path. Ordinary gamepads are not spatial, the predicate returns
++false for them, and SDL keeps driving them with the player's own binds. If the
++match ever fails, the failure mode is the status quo — SDL adopts a Sense half —
++not a dead gamepad, and the inventory line in the diagnostics file says so.
++================
++*/
++static qboolean IN_VKQIgnoreSpatial (SDL_JoystickID id)
++{
++	extern int	VKQ_Sense_ShouldIgnoreSDLGamepad (const char *name);
++	const char *name = SDL_GetGamepadNameForID (id);
++	if (!name)
++		name = SDL_GetJoystickNameForID (id);
++	if (!name || !VKQ_Sense_ShouldIgnoreSDLGamepad (name))
++		return false;
++	Con_Printf ("VR: leaving spatial controller '%s' to the native backend\n", name);
++	return true;
++}
++#endif
+ 
+ void IN_StartupJoystick (void)
+ {
+@@ -96,6 +133,10 @@ void IN_StartupJoystick (void)
+ 		for (int i = 0; i < count; i++)
+ 		{
+ 			SDL_JoystickID id = joysticks[i];
++#ifdef VKQ_VISIONOS
++			if (IN_VKQIgnoreSpatial (id))
++				continue;
++#endif
+ 			if (SDL_IsGamepad (id))
+ 			{
+ 				const char *controllername = SDL_GetGamepadNameForID (id);
+@@ -269,6 +310,10 @@ void IN_SendKeyEvents (void)
+ #endif
+ 
+ 		case SDL_EVENT_GAMEPAD_ADDED:
++#ifdef VKQ_VISIONOS
++			if (IN_VKQIgnoreSpatial (event.gdevice.which))
++				break;
++#endif
+ 			if (joy_active_instaceid == 0)
+ 			{
+ 				joy_active_controller = SDL_OpenGamepad (event.gdevice.which);
+diff --git a/Quake/renderer/particles.c b/Quake/renderer/particles.c
+index c78d23f3..3de0aa72 100644
+--- a/Quake/renderer/particles.c
++++ b/Quake/renderer/particles.c
+@@ -1048,6 +1048,135 @@ void R_DrawParticles (cb_context_t *cbx, qboolean square)
+ 	R_EndDebugUtilsLabel (cbx);
+ }
+ 
++#ifdef VKQ_VISIONOS
++/*
++===============
++R_DrawVRLaser -- vkquake-ios overlay 0019 (VR, charter A8)
++
++The laser sight, drawn through the particle pipeline and the particle texture
++that are already bound, built and validated on this device — a laser is a
++coloured additive billboard, which is exactly what that pipeline draws, so it
++needs no new Vulkan object, no new shader and no `fillModeNonSolid` (Metal has
++no wide lines, so a line-mode beam would be one pixel and would alias badly at
++an eye's resolution).
++
++Two camera-facing quads: a thin ribbon from the muzzle to the impact, and a
++round dot lifted off the surface it hit. The beam's texcoords all sit at the
++texture's centre, which is solid white — so the ribbon is a clean constant
++colour while the dot keeps the texture's soft round falloff.
++===============
++*/
++static void R_DrawVRLaserGeometry (cb_context_t *cbx)
++{
++	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal);
++	extern cvar_t	vkqvr_laser;
++	vec3_t			start, end, normal, dir, side, up2, a, b;
++	basicvertex_t  *v;
++	VkBuffer		vbuf;
++	VkDeviceSize	voff;
++	float			len, half;
++	int				n = 0, i;
++	const byte		beam_c[4] = {255, 40, 20, 255};
++	const byte		dot_c[4] = {255, 90, 40, 255};
++	const qboolean	want_beam = (vkqvr_laser.value < 1.5f);
++
++	if (!VKQ_VR_LaserSight (start, end, normal))
++		return;
++
++	VectorSubtract (end, start, dir);
++	len = VectorLength (dir);
++	if (len < 1.0f)
++		return;
++	VectorScale (dir, 1.0f / len, dir);
++
++	// Ribbon width: face the viewer by crossing the beam with the eye-to-beam
++	// vector, so it reads as a line from every angle instead of vanishing edge-on.
++	VectorSubtract (start, r_origin, side);
++	CrossProduct (dir, side, up2);
++	if (VectorLength (up2) < 0.001f)
++		VectorCopy (vup, up2);
++	VectorNormalize (up2);
++
++	v = (basicvertex_t *)R_VertexAllocate (12 * sizeof (basicvertex_t), &vbuf, &voff);
++
++#define VKQ_LASER_VERT(P, C)                                                                                                                                 \
++	do                                                                                                                                                       \
++	{                                                                                                                                                        \
++		v[n].position[0] = (P)[0], v[n].position[1] = (P)[1], v[n].position[2] = (P)[2];                                                                      \
++		v[n].texcoord[0] = 0.5f, v[n].texcoord[1] = 0.5f;                                                                                                     \
++		for (i = 0; i < 4; i++)                                                                                                                              \
++			v[n].color[i] = (C)[i];                                                                                                                          \
++		n++;                                                                                                                                                 \
++	} while (0)
++
++	if (want_beam)
++	{
++		// Thickness grows a little with distance so the far end never falls below
++		// a pixel — the same "keep it visible" hack the particles themselves use.
++		half = 0.35f + len * 0.0015f;
++		VectorMA (start, half, up2, a);
++		VectorMA (start, -half, up2, b);
++		VKQ_LASER_VERT (a, beam_c);
++		VKQ_LASER_VERT (b, beam_c);
++		VectorMA (end, -half, up2, a);
++		VKQ_LASER_VERT (a, beam_c);
++		VectorMA (start, half, up2, a);
++		VKQ_LASER_VERT (a, beam_c);
++		VectorMA (end, -half, up2, a);
++		VKQ_LASER_VERT (a, beam_c);
++		VectorMA (end, half, up2, a);
++		VKQ_LASER_VERT (a, beam_c);
++	}
++
++	// The impact dot, nudged off the surface so it does not z-fight the wall.
++	{
++		vec3_t c;
++		float  r = 1.6f + len * 0.004f;
++		VectorMA (end, 0.5f, normal, c);
++		for (i = 0; i < 6; i++)
++		{
++			static const float qx[6] = {-1, 1, 1, -1, 1, -1};
++			static const float qy[6] = {-1, -1, 1, -1, 1, 1};
++			vec3_t			   p;
++			VectorMA (c, qx[i] * r, vright, p);
++			VectorMA (p, qy[i] * r, vup, p);
++			v[n].position[0] = p[0], v[n].position[1] = p[1], v[n].position[2] = p[2];
++			v[n].texcoord[0] = (qx[i] + 1.0f) * 0.5f;
++			v[n].texcoord[1] = (qy[i] + 1.0f) * 0.5f;
++			{
++				int k;
++				for (k = 0; k < 4; k++)
++					v[n].color[k] = dot_c[k];
++			}
++			n++;
++		}
++	}
++#undef VKQ_LASER_VERT
++
++	if (n == 0)
++		return;
++	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &vbuf, &voff);
++	vulkan_globals.vk_cmd_draw (cbx->cb, n, 1, 0, 0);
++}
++
++void R_DrawVRLaser (cb_context_t *cbx)
++{
++	extern int vkq_vr_use;
++	if (!vkq_vr_use)
++		return;
++	R_BeginDebugUtilsLabel (cbx, "VR Laser");
++	R_BindPipeline (
++		cbx, VK_PIPELINE_BIND_POINT_GRAPHICS,
++		R_PipelineForSubpassType (
++			cbx->subpass_type, vulkan_globals.particle_pipeline, vulkan_globals.particle_oit_pipeline, vulkan_globals.particle_mboit_moment_pipeline,
++			vulkan_globals.particle_mboit_composite_pipeline));
++	vulkan_globals.vk_cmd_bind_descriptor_sets (
++		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &particletexture->descriptor_set, 0, NULL);
++	R_DrawVRLaserGeometry (cbx);
++	R_EndDebugUtilsLabel (cbx);
++}
++#endif // VKQ_VISIONOS
++
+ /*
+ ===============
+ R_DrawParticles_ShowTris -- johnfitz
+diff --git a/Quake/renderer/render.c b/Quake/renderer/render.c
+index 964418db..41f1d103 100644
+--- a/Quake/renderer/render.c
++++ b/Quake/renderer/render.c
+@@ -680,8 +680,20 @@ R_DrawViewModel -- johnfitz -- gutted
  */
  void R_DrawViewModel (cb_context_t *cbx)
  {
@@ -121,7 +376,7 @@ index 5ef2309c..0692bd55 100644
  
  	if (cl.items & IT_INVISIBILITY || cl.stats[STAT_HEALTH] <= 0)
  		return;
-@@ -696,7 +708,17 @@ void R_DrawViewModel (cb_context_t *cbx)
+@@ -698,7 +710,17 @@ void R_DrawViewModel (cb_context_t *cbx)
  	R_BeginDebugUtilsLabel (cbx, "View Model");
  
  	// hack the depth range to prevent view model from poking into walls
@@ -139,26 +394,28 @@ index 5ef2309c..0692bd55 100644
  
  	int aliaspolys = 0;
  	R_DrawAliasModel (cbx, currententity, &aliaspolys);
-@@ -1556,6 +1578,15 @@ static void R_DrawParticlesTask (void *unused)
+@@ -1563,6 +1585,17 @@ static void R_DrawParticlesTask (void *unused)
  	R_SetupContext (cbx);
  	Fog_EnableGFog (cbx); // johnfitz
- 	R_DrawParticles (cbx);
+ 	R_DrawParticles (cbx, square);
 +#ifdef VKQ_VISIONOS
 +	// overlay 0019 (VR, charter A8): the laser sight rides the particle pass —
 +	// same pipeline, same texture, same transparency ordering, so it is a draw
-+	// call rather than a rendering feature.
++	// call rather than a rendering feature. With square particles (r_particles 2)
++	// that pass is the opaque one; the laser still binds its own additive
++	// particle pipeline there, so no MBOIT composite is needed for it.
 +	{
 +		extern void R_DrawVRLaser (cb_context_t * c);
 +		R_DrawVRLaser (cbx);
 +	}
 +#endif
  
- 	if (R_UseMBOIT ())
+ 	if (!square && R_UseMBOIT ())
  	{
-@@ -1564,6 +1595,12 @@ static void R_DrawParticlesTask (void *unused)
+@@ -1571,6 +1604,12 @@ static void R_DrawParticlesTask (void *unused)
  		R_SetupContext (composite_cbx);
  		Fog_EnableGFog (composite_cbx);
- 		R_DrawParticles (composite_cbx);
+ 		R_DrawParticles (composite_cbx, false);
 +#ifdef VKQ_VISIONOS
 +		{
 +			extern void R_DrawVRLaser (cb_context_t * c);
@@ -168,11 +425,11 @@ index 5ef2309c..0692bd55 100644
  	}
  	cb_context_t *fte_blend_cbx = vulkan_globals.secondary_cb_contexts[SCBX_FTE_PARTICLES_BLEND];
  	R_SceneViewport (fte_blend_cbx, 0.0f);
-diff --git a/Quake/gl_vidsdl.c b/Quake/gl_vidsdl.c
-index 5fd03cb7..d67982ee 100644
---- a/Quake/gl_vidsdl.c
-+++ b/Quake/gl_vidsdl.c
-@@ -5585,6 +5585,41 @@ typedef struct
+diff --git a/Quake/renderer/video_sdl.c b/Quake/renderer/video_sdl.c
+index 1ca0be0f..9eb0cf1f 100644
+--- a/Quake/renderer/video_sdl.c
++++ b/Quake/renderer/video_sdl.c
+@@ -3895,6 +3895,41 @@ typedef struct
  	float tan_l, tan_r, tan_u, tan_d;
  } vkq_vr_eye_t;
  
@@ -214,7 +471,7 @@ index 5fd03cb7..d67982ee 100644
  static pthread_mutex_t	  vkq_vr_mtx = PTHREAD_MUTEX_INITIALIZER;
  static pthread_cond_t	  vkq_vr_cv = PTHREAD_COND_INITIALIZER;
  static unsigned long long vkq_vr_pub_id = 0;	  // last pose published by the shell
-@@ -5592,10 +5627,76 @@ static unsigned long long vkq_vr_rendered_id = 0; // last id the engine finished
+@@ -3902,10 +3937,76 @@ static unsigned long long vkq_vr_rendered_id = 0; // last id the engine finished
  static unsigned long long vkq_vr_frame_id = 0;	  // id of the frame being rendered
  static vkq_vr_eye_t		  vkq_vr_pub[2];		  // guarded by vkq_vr_mtx
  static vkq_vr_eye_t		  vkq_vr_cur[2];		  // engine's private copy (render thread)
@@ -291,7 +548,7 @@ index 5fd03cb7..d67982ee 100644
  static void vkq_vr_deadline (struct timespec *ts, int ms)
  {
  	struct timespec now;
-@@ -5672,6 +5773,12 @@ void VKQ_VR_SetActive (int on)
+@@ -3982,6 +4083,12 @@ void VKQ_VR_SetActive (int on)
  		vkq_vr_pub_id = vkq_vr_rendered_id = vkq_vr_frame_id = 0;
  		vkq_vr_rendezvous = vkq_vr_timeouts_engine = vkq_vr_timeouts_shell = 0;
  	}
@@ -304,7 +561,7 @@ index 5fd03cb7..d67982ee 100644
  	pthread_cond_broadcast (&vkq_vr_cv); // never leave either side blocked on exit
  	pthread_mutex_unlock (&vkq_vr_mtx);
  }
-@@ -5733,6 +5840,12 @@ unsigned long long VKQ_VR_EngineAcquire (int timeout_ms)
+@@ -4043,6 +4150,12 @@ unsigned long long VKQ_VR_EngineAcquire (int timeout_ms)
  	if (vkq_vr_have)
  	{
  		memcpy (vkq_vr_cur, vkq_vr_pub, sizeof (vkq_vr_cur));
@@ -317,7 +574,7 @@ index 5fd03cb7..d67982ee 100644
  		vkq_vr_frame_id = vkq_vr_pub_id;
  	}
  	pthread_mutex_unlock (&vkq_vr_mtx);
-@@ -5808,9 +5921,657 @@ void VKQ_VR_ApplyHeadAim (void)
+@@ -4118,9 +4231,657 @@ void VKQ_VR_ApplyHeadAim (void)
  	while (delta < -180.0f)
  		delta += 360.0f;
  	vkq_vr_body_yaw = anglemod (vkq_vr_body_yaw + delta);
@@ -978,258 +1235,3 @@ index 5fd03cb7..d67982ee 100644
 +}
 +
  #endif
-diff --git a/Quake/in_sdl3.c b/Quake/in_sdl3.c
-index 11e4159d..9c9778e5 100644
---- a/Quake/in_sdl3.c
-+++ b/Quake/in_sdl3.c
-@@ -58,6 +58,43 @@ void IN_Rumble (uint16_t low_frequency, uint16_t high_frequency, uint32_t durati
- 	if (joy_active_controller)
- 		SDL_RumbleGamepad (joy_active_controller, low_frequency, high_frequency, duration_ms);
- }
-+#ifdef VKQ_VISIONOS
-+/*
-+================
-+IN_VKQIgnoreSpatial -- vkquake-ios overlay 0019 (charter A10, trap ledger)
-+
-+visionOS 26 vends each PSVR2 Sense half as its own GCController once the app
-+declares `SpatialGamepad`. SDL3's MFi backend adopts ANY GCController with a
-+physical input profile (SDL_mfijoystick.m's generic branch), so without this the
-+pair arrives as two half-gamepads, SDL opens the FIRST one it sees, and the
-+player gets movement from one fist and nothing from the other.
-+
-+The filter asks the native backend — which is looking at the same GCController
-+objects and can read `productCategory` — whether THIS SDL device is a spatial
-+controller. Matched by SDL's own naming rule (vendorName, falling back to
-+productCategory), because SDL exposes no handle back to the GCController and its
-+generic MFi VID/PID is shared with every ordinary pad, so the blacklist hint
-+cannot separate them.
-+
-+THE RULE THAT MATTERS (paid for in sm64coopdx 1.1.2.22): this removes NOTHING
-+from the working path. Ordinary gamepads are not spatial, the predicate returns
-+false for them, and SDL keeps driving them with the player's own binds. If the
-+match ever fails, the failure mode is the status quo — SDL adopts a Sense half —
-+not a dead gamepad, and the inventory line in the diagnostics file says so.
-+================
-+*/
-+static qboolean IN_VKQIgnoreSpatial (SDL_JoystickID id)
-+{
-+	extern int	VKQ_Sense_ShouldIgnoreSDLGamepad (const char *name);
-+	const char *name = SDL_GetGamepadNameForID (id);
-+	if (!name)
-+		name = SDL_GetJoystickNameForID (id);
-+	if (!name || !VKQ_Sense_ShouldIgnoreSDLGamepad (name))
-+		return false;
-+	Con_Printf ("VR: leaving spatial controller '%s' to the native backend\n", name);
-+	return true;
-+}
-+#endif
- 
- void IN_StartupJoystick (void)
- {
-@@ -96,6 +133,10 @@ void IN_StartupJoystick (void)
- 		for (int i = 0; i < count; i++)
- 		{
- 			SDL_JoystickID id = joysticks[i];
-+#ifdef VKQ_VISIONOS
-+			if (IN_VKQIgnoreSpatial (id))
-+				continue;
-+#endif
- 			if (SDL_IsGamepad (id))
- 			{
- 				const char *controllername = SDL_GetGamepadNameForID (id);
-@@ -269,6 +310,10 @@ void IN_SendKeyEvents (void)
- #endif
- 
- 		case SDL_EVENT_GAMEPAD_ADDED:
-+#ifdef VKQ_VISIONOS
-+			if (IN_VKQIgnoreSpatial (event.gdevice.which))
-+				break;
-+#endif
- 			if (joy_active_instaceid == 0)
- 			{
- 				joy_active_controller = SDL_OpenGamepad (event.gdevice.which);
-diff --git a/Quake/r_part.c b/Quake/r_part.c
-index 8d4cf214..ed1a7a14 100644
---- a/Quake/r_part.c
-+++ b/Quake/r_part.c
-@@ -1045,6 +1045,135 @@ void R_DrawParticles (cb_context_t *cbx)
- 	R_EndDebugUtilsLabel (cbx);
- }
- 
-+#ifdef VKQ_VISIONOS
-+/*
-+===============
-+R_DrawVRLaser -- vkquake-ios overlay 0019 (VR, charter A8)
-+
-+The laser sight, drawn through the particle pipeline and the particle texture
-+that are already bound, built and validated on this device — a laser is a
-+coloured additive billboard, which is exactly what that pipeline draws, so it
-+needs no new Vulkan object, no new shader and no `fillModeNonSolid` (Metal has
-+no wide lines, so a line-mode beam would be one pixel and would alias badly at
-+an eye's resolution).
-+
-+Two camera-facing quads: a thin ribbon from the muzzle to the impact, and a
-+round dot lifted off the surface it hit. The beam's texcoords all sit at the
-+texture's centre, which is solid white — so the ribbon is a clean constant
-+colour while the dot keeps the texture's soft round falloff.
-+===============
-+*/
-+static void R_DrawVRLaserGeometry (cb_context_t *cbx)
-+{
-+	extern qboolean VKQ_VR_LaserSight (vec3_t start, vec3_t end, vec3_t normal);
-+	extern cvar_t	vkqvr_laser;
-+	vec3_t			start, end, normal, dir, side, up2, a, b;
-+	basicvertex_t  *v;
-+	VkBuffer		vbuf;
-+	VkDeviceSize	voff;
-+	float			len, half;
-+	int				n = 0, i;
-+	const byte		beam_c[4] = {255, 40, 20, 255};
-+	const byte		dot_c[4] = {255, 90, 40, 255};
-+	const qboolean	want_beam = (vkqvr_laser.value < 1.5f);
-+
-+	if (!VKQ_VR_LaserSight (start, end, normal))
-+		return;
-+
-+	VectorSubtract (end, start, dir);
-+	len = VectorLength (dir);
-+	if (len < 1.0f)
-+		return;
-+	VectorScale (dir, 1.0f / len, dir);
-+
-+	// Ribbon width: face the viewer by crossing the beam with the eye-to-beam
-+	// vector, so it reads as a line from every angle instead of vanishing edge-on.
-+	VectorSubtract (start, r_origin, side);
-+	CrossProduct (dir, side, up2);
-+	if (VectorLength (up2) < 0.001f)
-+		VectorCopy (vup, up2);
-+	VectorNormalize (up2);
-+
-+	v = (basicvertex_t *)R_VertexAllocate (12 * sizeof (basicvertex_t), &vbuf, &voff);
-+
-+#define VKQ_LASER_VERT(P, C)                                                                                                                                 \
-+	do                                                                                                                                                       \
-+	{                                                                                                                                                        \
-+		v[n].position[0] = (P)[0], v[n].position[1] = (P)[1], v[n].position[2] = (P)[2];                                                                      \
-+		v[n].texcoord[0] = 0.5f, v[n].texcoord[1] = 0.5f;                                                                                                     \
-+		for (i = 0; i < 4; i++)                                                                                                                              \
-+			v[n].color[i] = (C)[i];                                                                                                                          \
-+		n++;                                                                                                                                                 \
-+	} while (0)
-+
-+	if (want_beam)
-+	{
-+		// Thickness grows a little with distance so the far end never falls below
-+		// a pixel — the same "keep it visible" hack the particles themselves use.
-+		half = 0.35f + len * 0.0015f;
-+		VectorMA (start, half, up2, a);
-+		VectorMA (start, -half, up2, b);
-+		VKQ_LASER_VERT (a, beam_c);
-+		VKQ_LASER_VERT (b, beam_c);
-+		VectorMA (end, -half, up2, a);
-+		VKQ_LASER_VERT (a, beam_c);
-+		VectorMA (start, half, up2, a);
-+		VKQ_LASER_VERT (a, beam_c);
-+		VectorMA (end, -half, up2, a);
-+		VKQ_LASER_VERT (a, beam_c);
-+		VectorMA (end, half, up2, a);
-+		VKQ_LASER_VERT (a, beam_c);
-+	}
-+
-+	// The impact dot, nudged off the surface so it does not z-fight the wall.
-+	{
-+		vec3_t c;
-+		float  r = 1.6f + len * 0.004f;
-+		VectorMA (end, 0.5f, normal, c);
-+		for (i = 0; i < 6; i++)
-+		{
-+			static const float qx[6] = {-1, 1, 1, -1, 1, -1};
-+			static const float qy[6] = {-1, -1, 1, -1, 1, 1};
-+			vec3_t			   p;
-+			VectorMA (c, qx[i] * r, vright, p);
-+			VectorMA (p, qy[i] * r, vup, p);
-+			v[n].position[0] = p[0], v[n].position[1] = p[1], v[n].position[2] = p[2];
-+			v[n].texcoord[0] = (qx[i] + 1.0f) * 0.5f;
-+			v[n].texcoord[1] = (qy[i] + 1.0f) * 0.5f;
-+			{
-+				int k;
-+				for (k = 0; k < 4; k++)
-+					v[n].color[k] = dot_c[k];
-+			}
-+			n++;
-+		}
-+	}
-+#undef VKQ_LASER_VERT
-+
-+	if (n == 0)
-+		return;
-+	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &vbuf, &voff);
-+	vulkan_globals.vk_cmd_draw (cbx->cb, n, 1, 0, 0);
-+}
-+
-+void R_DrawVRLaser (cb_context_t *cbx)
-+{
-+	extern int vkq_vr_use;
-+	if (!vkq_vr_use)
-+		return;
-+	R_BeginDebugUtilsLabel (cbx, "VR Laser");
-+	R_BindPipeline (
-+		cbx, VK_PIPELINE_BIND_POINT_GRAPHICS,
-+		R_PipelineForSubpassType (
-+			cbx->subpass_type, vulkan_globals.particle_pipeline, vulkan_globals.particle_oit_pipeline, vulkan_globals.particle_mboit_moment_pipeline,
-+			vulkan_globals.particle_mboit_composite_pipeline));
-+	vulkan_globals.vk_cmd_bind_descriptor_sets (
-+		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &particletexture->descriptor_set, 0, NULL);
-+	R_DrawVRLaserGeometry (cbx);
-+	R_EndDebugUtilsLabel (cbx);
-+}
-+#endif // VKQ_VISIONOS
-+
- /*
- ===============
- R_DrawParticles_ShowTris -- johnfitz
-diff --git a/Quake/view.c b/Quake/view.c
-index 843c226b..461aaa84 100644
---- a/Quake/view.c
-+++ b/Quake/view.c
-@@ -485,6 +485,20 @@ void V_CalcBlend (void)
- 		b = b * (1 - a2) + cl.cshifts[j].destcolor[2] * a2;
- 	}
- 
-+#ifdef VKQ_VISIONOS
-+	// vkquake-ios overlay 0019 (VR, charter A11): the damage/pickup flash is
-+	// feedback, not a face-full of red. A full-strength polyblend across both
-+	// eyes at arm's length is genuinely unpleasant in a way it never is on a
-+	// screen, so VR scales it (default 0.5). The flash still happens — a player
-+	// who cannot tell they are being hit is a worse problem.
-+	{
-+		extern int	 vkq_vr_active;
-+		extern cvar_t vkqvr_flashscale;
-+		if (vkq_vr_active)
-+			a *= CLAMP (0.0f, vkqvr_flashscale.value, 1.0f);
-+	}
-+#endif
-+
- 	v_blend[0] = CLAMP (0.0f, r, 255.0f);
- 	v_blend[1] = CLAMP (0.0f, g, 255.0f);
- 	v_blend[2] = CLAMP (0.0f, b, 255.0f);
-@@ -866,6 +880,19 @@ void V_CalcRefdef (void)
- 	else
- 		oldz = ent->origin[2];
- 
-+#ifdef VKQ_VISIONOS
-+	// vkquake-ios overlay 0019 (VR, charter A8): LAST, so it overrides every
-+	// face-attached placement above (bob, the viewsize fudge, the stair-step
-+	// smoothing) rather than fighting them — in VR the gun is an object in the
-+	// room held in your hand, and none of those corrections apply to it.
-+	// Returns false with no controller tracked, and everything above stands:
-+	// that is exactly R1, so a gamepad player sees no change.
-+	{
-+		extern qboolean VKQ_VR_PlaceViewmodel (entity_t * v);
-+		VKQ_VR_PlaceViewmodel (view);
-+	}
-+#endif
-+
- 	if (chase_active.value)
- 		Chase_UpdateForDrawing (); // johnfitz
- }

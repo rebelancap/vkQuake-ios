@@ -20,10 +20,30 @@ category is in place before SDL opens the audio device — SDL's first session
 activation is what interrupts other apps' audio, so "Stop Other Audio" has to
 be decided before it happens.
 
-diff --git a/Quake/bgmusic.c b/Quake/bgmusic.c
-index 0ebffd09..904cb5d0 100644
---- a/Quake/bgmusic.c
-+++ b/Quake/bgmusic.c
+diff --git a/Quake/platform/main.c b/Quake/platform/main.c
+index 04e282cb..975f8c12 100644
+--- a/Quake/platform/main.c
++++ b/Quake/platform/main.c
+@@ -120,6 +120,15 @@ int main (int argc, char *argv[])
+ 		extern void VKQ_iOS_EnsureGameData (void);
+ 		VKQ_iOS_EnsureGameData ();
+ 	}
++	// overlay 0014: choose the AVAudioSession policy (iOS Settings -> Audio)
++	// BEFORE Host_Init opens SDL's audio device. SDL sets the category itself at
++	// device-open time and only re-sets it when its own idea of the category
++	// differs, so the "Stop Other Audio" mode has to be in place before that
++	// first activation — that activation is what interrupts Music/podcasts.
++	{
++		extern void VKQ_iOS_AudioBoot (void);
++		VKQ_iOS_AudioBoot ();
++	}
+ 	// overlay 0002: iOS gives no meaningful argv; point basedir at the app's
+ 	// Documents dir (Files-visible, where game data is imported/pushed).
+ 	{
+diff --git a/Quake/sound/bgmusic.c b/Quake/sound/bgmusic.c
+index 9d39ec2d..79254657 100644
+--- a/Quake/sound/bgmusic.c
++++ b/Quake/sound/bgmusic.c
 @@ -417,7 +417,17 @@ static void BGM_UpdateStream (void)
  
  		if (res > 0) /* data: add to raw buffer */
@@ -42,30 +62,10 @@ index 0ebffd09..904cb5d0 100644
  			did_rewind = false;
  		}
  		else if (res == 0) /* EOF */
-diff --git a/Quake/main_sdl.c b/Quake/main_sdl.c
-index 04e282cb..975f8c12 100644
---- a/Quake/main_sdl.c
-+++ b/Quake/main_sdl.c
-@@ -120,6 +120,15 @@ int main (int argc, char *argv[])
- 		extern void VKQ_iOS_EnsureGameData (void);
- 		VKQ_iOS_EnsureGameData ();
- 	}
-+	// overlay 0014: choose the AVAudioSession policy (iOS Settings -> Audio)
-+	// BEFORE Host_Init opens SDL's audio device. SDL sets the category itself at
-+	// device-open time and only re-sets it when its own idea of the category
-+	// differs, so the "Stop Other Audio" mode has to be in place before that
-+	// first activation — that activation is what interrupts Music/podcasts.
-+	{
-+		extern void VKQ_iOS_AudioBoot (void);
-+		VKQ_iOS_AudioBoot ();
-+	}
- 	// overlay 0002: iOS gives no meaningful argv; point basedir at the app's
- 	// Documents dir (Files-visible, where game data is imported/pushed).
- 	{
-diff --git a/Quake/snd_dma.c b/Quake/snd_dma.c
-index bd1db5b8..5ff9c1e2 100644
---- a/Quake/snd_dma.c
-+++ b/Quake/snd_dma.c
+diff --git a/Quake/sound/dma.c b/Quake/sound/dma.c
+index 2d834ffb..8781ec26 100644
+--- a/Quake/sound/dma.c
++++ b/Quake/sound/dma.c
 @@ -78,6 +78,18 @@ SDL_Mutex *snd_mutex;
  cvar_t bgmvolume = {"bgmvolume", "1", CVAR_ARCHIVE_GAME};
  cvar_t sfxvolume = {"volume", "0.7", CVAR_ARCHIVE_GAME};
@@ -85,10 +85,10 @@ index bd1db5b8..5ff9c1e2 100644
  cvar_t precache = {"precache", "1", CVAR_NONE};
  cvar_t loadas8bit = {"loadas8bit", "0", CVAR_NONE};
  
-diff --git a/Quake/snd_mix.c b/Quake/snd_mix.c
-index 1ae4c02f..092e0066 100644
---- a/Quake/snd_mix.c
-+++ b/Quake/snd_mix.c
+diff --git a/Quake/sound/mix.c b/Quake/sound/mix.c
+index 182d2fd7..aa1468b5 100644
+--- a/Quake/sound/mix.c
++++ b/Quake/sound/mix.c
 @@ -441,7 +441,16 @@ void S_PaintChannels (int endtime)
  	sfxcache_t *sc;
  	qboolean	pause_loops = snd_pauselooping.value && (cl.paused || (sv.active && svs.maxclients == 1 && key_dest != key_game));
