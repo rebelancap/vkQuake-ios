@@ -60,7 +60,9 @@ mod like `ad` for Arcane Dimensions) and it appears in the in-game Mods menu.
 ## Features
 
 - Full single-player campaign with saves, both mission packs, and the re-release episodes
-- **QuakeC mods** — drop a mod folder in and launch it from a generated menu (Arcane
+- **Mod browser** — find, install and update mods from the KEX and Q1Tools catalogs right
+  in the **Mods** menu
+- **QuakeC mods** — or drop a mod folder in and launch it from the same menu (Arcane
   Dimensions, Copper, Alkaline, …)
 - Music, all sound, demos, and the full menu/console by touch or controller
 - Console by touch: tap **CONSOLE** in any menu, tap the screen with three fingers, or

@@ -1,0 +1,22 @@
+vkquake-ios overlay 0044: the Mods menu lists installed mods first.
+
+Upstream puts them below both download catalogues (84 entries), so playing a mod
+you already have, or returning to base Quake, meant scrolling past all of them.
+
+--- a/Quake/menu/mods.c
++++ b/Quake/menu/mods.c
+@@ -145,8 +145,14 @@
+ 		selected_source = item->source;
+ 	}
+ 	VEC_CLEAR (modsmenu.items);
++#ifdef VKQ_IOS // overlay 0044: installed mods first, then the download catalogues
++	for (int order = 0; order <= ADDON_SOURCE_COUNT; order++)
++	{
++		int source = order ? order - 1 : ADDON_SOURCE_COUNT;
++#else
+ 	for (int source = 0; source <= ADDON_SOURCE_COUNT; source++)
+ 	{
++#endif
+ 		moditem_t *section = NULL;
+ 		qboolean   installed = source == ADDON_SOURCE_COUNT;
+ 		if (!installed)
