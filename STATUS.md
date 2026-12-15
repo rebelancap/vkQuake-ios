@@ -1,14 +1,20 @@
 # STATUS — vkQuake iOS
 
 ## Current state
-Branch `upstream-1.38.0` (local, NOT pushed, not merged): engine on upstream vkQuake **1.38.0**
-(`34ae0e8f`), overlay 0001-0043 (40 patches) plus 4 SDL patches. iOS and visionOS device apps
-build; all simulator scripts pass. **Dev build 1.2.4.1 (61) is on the OTA hub** (2026-12-15, Remote
-Console included; served IPAs == exports). Next dev build is 1.2.4.2. **Public release is still 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) on
-`main` = `origin/main`, engine 1.37.0. Local branch `vr-notes-private` holds the unpushed VR docs.
-DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
+Engine on upstream vkQuake **1.38.0** (`34ae0e8f`) with overlay 0001-0044 (41 patches) plus 4 SDL
+patches. **Public release 1.3.0** (tag `v1.3.0`, build 62, 2026-12-15) is live on GitHub, the OTA
+hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/) and both SideStore sources. `main` =
+`origin/main` = release. Next OTA dev build is 1.3.0.1. Local branch `vr-notes-private` holds the
+unpushed VR docs. DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
 
-## Last round (2026-12-15) — upstream 1.38.0 synced and its features verified
+## Last round (2026-12-15, later) — v1.3.0 released
+- 1.2.4.1 loaded fine on Austin's iPhone; Austin asked for installed mods first (patch **0044**) and
+  the release as 1.3.0. Sim scripts re-run on the release code, all pass (touchscroll 32, moddl 69,
+  hwmouse, visionOS 2D/3D, vr-quick 34). One build served as both the OTA and the GitHub release,
+  no Remote Console. Dispatch chain verified; all four source files list 1.3.0.
+- Not checked on a physical headset before release: 3D and VR (present path was re-homed).
+
+## Earlier round (2026-12-15) — upstream 1.38.0 synced and its features verified
 - Rebase: upstream moved and split the engine sources (Quake/<subsystem>/), so all 37 patches were
   regenerated; build scripts derive sources from the oracle's compile_commands.json
   (scripts/engine-sources.sh). 0033's late brush-precache workaround deleted (upstream 35c98b09);
@@ -27,8 +33,6 @@ DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
 - Regression: hwmouse, touchscroll 32, mpdl 33, moddl 69, dp7 14, issue5 19, visionOS 2D/3D,
   vr-quick 34 all pass. Mac timedemos 969/985/1090 frames; speed equals 1.37 within noise.
 - Nothing ran on a physical device yet; 1.2.4.1 is for that.
-- Open question for Austin: list installed mods FIRST in the Mods menu on iOS? (default: keep
-  upstream's order; comparison image artifacts/sim/2026-12-15-mods-order-comparison.png)
 
 ## Earlier round (2026-12-09, later) — v1.2.4 released
 - Austin tested 1.2.3.8 on device ("works well") and chose 1.2.4. Shipped: Drag Fire to Look
@@ -331,9 +335,7 @@ DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
   commit STATUS.md by path only while agents own the tree.
 
 ## Next steps
-0. 1.38.0: Austin's device checks on 1.2.4.1:
-   real-finger use of the Mods menu, a mod download on Wi-Fi/cellular, 3D and VR in the headset
-   (present path was re-homed), fps on the iPhone Air. Then merge; release number is Austin's.
+0. 1.3.0 device checks still open: 3D and VR in the headset, fps on the iPhone Air.
 1. Perf on device: SSAO now defaults on for GPUs with subgroup ops, and fresh installs
    get vid_fsaa 4x. Measure timedemo on the iPhone Air; if it misses 60 fps, default
    r_ssao 0 / vid_fsaa 0 on iOS.
