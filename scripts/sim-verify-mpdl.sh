@@ -422,8 +422,8 @@ if waitlog 'This server is running a map "qdl_test6\.bsp", which you do not have
 else
 	fail "(f) the R6.5 failure message did not appear"
 fi
-if tail -n +"$M" "$LOG" | grep -q 'vkQuake cannot download game content from servers'; then
-	pass "(f) 0026's second line is intact"
+if tail -n +"$M" "$LOG" | grep 'The map could not be fetched automatically' >/dev/null; then
+	pass "(f) the second line (0038's wording) is intact"
 else
 	fail "(f) 0026's message was altered"
 fi

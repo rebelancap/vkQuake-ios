@@ -75,7 +75,7 @@ autoexec () { printf 'r_indirect 0\nvolume 0\nbgmvolume 0\ncon_notifytime 0\n' >
 launch () { # launch [extra env assignments...]
 	rm -f "$LOG" "$DOCS/boot.log"
 	env SIMCTL_CHILD_VKQ_CONSOLE_BRIDGE=1 SIMCTL_CHILD_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 \
-		SIMCTL_CHILD_SDL_JOYSTICK_MFI=0 "$@" xcrun simctl launch "$UDID" $BUNDLE >/dev/null
+		SIMCTL_CHILD_SDL_JOYSTICK_MFI=0 SIMCTL_CHILD_VKQ_NO_HW_KEYBOARD=1 "$@" xcrun simctl launch "$UDID" $BUNDLE >/dev/null
 	local ok=0
 	for _ in $(seq 1 60); do nc -z -G 1 127.0.0.1 $PORT 2>/dev/null && { ok=1; break; }; sleep 1; done
 	[ "$ok" = 1 ] || { tail -30 "$DOCS/boot.log" >&2 2>/dev/null; die "bridge never opened"; }
@@ -101,7 +101,7 @@ done
 
 # ---------------------------------------------------------------- (a) + (b)
 launch
-anylog | grep -q 'game data: 2021 re-release' && pass "(a) default with both sets = 2021 re-release" \
+anylog | grep "game data: 2021 re-release" >/dev/null && pass "(a) default with both sets = 2021 re-release" \
 	|| { fail "(a) no 2021 game-data line"; anylog | grep 'game data' >&2 || true; }
 anylog | grep 'game data:' | head -1 || true
 M=$(mark); say 'scr_relativescale'; say 'scr_relconscale'; say 'scr_conscale'; say 'vid_width'; sleep 1
@@ -176,7 +176,7 @@ xcrun simctl terminate "$UDID" $BUNDLE 2>/dev/null || true; sleep 2
 xcrun simctl spawn "$UDID" defaults write $BUNDLE vkq.gameData -float 1
 launch
 anylog | grep 'game data:' | head -1 || true
-anylog | grep -q 'game data: classic' && pass "(e) classic basedir after switching" || fail "(e) no classic game-data line"
+anylog | grep 'game data: classic' >/dev/null && pass "(e) classic basedir after switching" || fail "(e) no classic game-data line"
 M=$(mark); say 'path'; sleep 2
 since "$M" | grep -q 'id1/pak1.pak' && pass "(e) id1/pak1.pak mounted" || fail "(e) pak1 not on the search path"
 since "$M" | grep -q 'rerelease/' && fail "(e) rerelease/ on the search path" || pass "(e) no rerelease/ on the search path"

@@ -1,15 +1,34 @@
 # STATUS — vkQuake iOS
 
 ## Current state
-Engine is on upstream vkQuake **1.37.0** (`749b4fd4`) with the overlay (0001-0040, 0015/0016
-retired) plus 4 SDL patches. **Public release 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) is
-live on GitHub and the OTA hub (https://goomba.tailc8f64e.ts.net/ota/vkquake/); SideStore
-source chain triggered (see Last round). `main` = `origin/main` = release; branch
-`issue6-mouse-buttons` is merged (fast-forward) and can be deleted. Next OTA dev build is
-1.2.4.1. Local branch `vr-notes-private` holds the unpushed VR docs. DECISIONS.md is
-gitignored (local-only).
+Branch `upstream-1.38.0` (local, NOT pushed, not merged): engine on upstream vkQuake **1.38.0**
+(`34ae0e8f`), overlay 0001-0043 (40 patches) plus 4 SDL patches. iOS and visionOS device apps
+build; all simulator scripts pass. Plists still say 1.2.4 / 60: bump before any publish (next OTA
+dev build is 1.2.4.1). **Public release is still 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) on
+`main` = `origin/main`, engine 1.37.0. Local branch `vr-notes-private` holds the unpushed VR docs.
+DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
 
-## Last round (2026-12-09, later) — v1.2.4 released
+## Last round (2026-12-15) — upstream 1.38.0 synced and its features verified
+- Rebase: upstream moved and split the engine sources (Quake/<subsystem>/), so all 37 patches were
+  regenerated; build scripts derive sources from the oracle's compile_commands.json
+  (scripts/engine-sources.sh). 0033's late brush-precache workaround deleted (upstream 35c98b09);
+  the oracle joined q1.pieter.com:27500, which crashed the old client on join.
+- New patches: **0041** mod browser over NSURLSession (upstream uses libcurl; also a 4 MB worker
+  stack, background task, stage sweep); **0042** Mods/Levels lists on touch (no auto keyboard in
+  Mods, clear of the Back/gear/console buttons, "Back: cancel"); **0043** no blocking reverse DNS
+  on join (froze the app when the resolver stalled, 1.2.4 too).
+- Shell: the engine config is now written when the scene deactivates. Before, in-game menu options
+  were lost on a swipe-kill in every release.
+- Verified on the sim: mod list, install, play, cancel, update (user files kept), kill mid-download,
+  id1 return, alias clearing, autosave presets/10 s saves/persistence, ogre grenade light (pixel
+  diff). Hell Knight projectile light NOT observed (same code path and flag).
+- `r_indirect 2` (merged world draws) stays OFF on MoltenVK: it needs 768 samplers per stage,
+  MoltenVK on the Mac reports 16. The iPhone/Vision Pro limit was not read.
+- Regression: hwmouse, touchscroll 32, mpdl 33, moddl 69, dp7 14, issue5 19, visionOS 2D/3D,
+  vr-quick 34 all pass. Mac timedemos 969/985/1090 frames; speed equals 1.37 within noise.
+- Nothing ran on a physical device.
+
+## Earlier round (2026-12-09, later) — v1.2.4 released
 - Austin tested 1.2.3.8 on device ("works well") and chose 1.2.4. Shipped: Drag Fire to Look
   (#10), hardware-mouse button ownership (#6, through 1.2.3.7), autoexec fov/gamma (#9),
   README FAQ. sim-verify.sh + sim-verify-hwmouse.sh PASS on the 1.2.4 sim build; OTA
@@ -310,6 +329,9 @@ gitignored (local-only).
   commit STATUS.md by path only while agents own the tree.
 
 ## Next steps
+0. 1.38.0: Austin OKs a 1.2.4.1 dev build → bump both plists, publish-ota.sh, then device checks:
+   real-finger use of the Mods menu, a mod download on Wi-Fi/cellular, 3D and VR in the headset
+   (present path was re-homed), fps on the iPhone Air. Then merge; release number is Austin's.
 1. Perf on device: SSAO now defaults on for GPUs with subgroup ops, and fresh installs
    get vid_fsaa 4x. Measure timedemo on the iPhone Air; if it misses 60 fps, default
    r_ssao 0 / vid_fsaa 0 on iOS.
