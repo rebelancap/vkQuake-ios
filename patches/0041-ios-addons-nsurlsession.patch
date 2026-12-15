@@ -1,0 +1,124 @@
+diff --git a/Quake/content/addons.c b/Quake/content/addons.c
+index da3ed9c2..30e04d4b 100644
+--- a/Quake/content/addons.c
++++ b/Quake/content/addons.c
+@@ -6,7 +6,15 @@
+ #include "quakedef.h"
+ #include "addons.h"
+ #include "third_party/miniz.h"
++#ifndef VKQ_IOS
+ #include <curl/curl.h>
++#else
++/* ios/shell/ios_addons.m: NSURLSession transport, same options as the curl setup below. */
++int	 IOS_AddonsFetch (
++	 const char *url, size_t (*write) (void *, size_t, size_t, void *), int (*progress) (void *, long long), void *context, char *error, size_t size);
++void IOS_AddonsBackground (int active);
++void IOS_AddonsSweepStages (const char *basedir);
++#endif
+ #include <errno.h>
+ #include <sys/stat.h>
+ #ifdef _WIN32
+@@ -317,6 +325,24 @@ static size_t Addons_Write (void *data, size_t size, size_t count, void *unused)
+ 	return bytes;
+ }
+ 
++#ifdef VKQ_IOS
++static int Addons_IOSProgress (void *unused, long long total)
++{
++	if (!addon_job.total && total > 0 && addon_job.install)
++		addon_job.total = total;
++	return Atomic_LoadUInt32 (&addon_job.cancel) != 0;
++}
++
++static qboolean Addons_Download (const char *url)
++{
++	char error[160];
++	addon_job.received = 0;
++	if (IOS_AddonsFetch (url, Addons_Write, Addons_IOSProgress, NULL, error, sizeof (error)))
++		return true;
++	q_snprintf (addon_job.error, sizeof (addon_job.error), "Download failed: %s", error);
++	return false;
++}
++#else
+ static int Addons_CurlProgress (void *unused, curl_off_t total, curl_off_t now, curl_off_t upload_total, curl_off_t upload_now)
+ {
+ 	if (!addon_job.total && total > 0 && addon_job.install)
+@@ -362,6 +388,7 @@ static qboolean Addons_Download (const char *url)
+ 	curl_easy_cleanup (curl);
+ 	return result == CURLE_OK && status == 200;
+ }
++#endif
+ 
+ /* SHA-256, applied to each part as well as the joined archive when supplied. */
+ static uint32_t Addons_Rotate (uint32_t x, int n)
+@@ -1124,9 +1151,15 @@ done:
+ 
+ static int Addons_Worker (void *unused)
+ {
++#ifdef VKQ_IOS
++	IOS_AddonsBackground (1);
++#endif
+ 	addon_job.success = addon_job.install ? Addons_InstallWorker () : Addons_Download (addon_job.url);
+ 	if (addon_job.stage[0])
+ 		Addons_RemoveStage (addon_job.stage);
++#ifdef VKQ_IOS
++	IOS_AddonsBackground (0);
++#endif
+ 	Atomic_StoreUInt32 (&addon_job.done, 1);
+ 	return 0;
+ }
+@@ -1198,7 +1231,18 @@ const filelist_item_t *Addons_FindInstalled (const addon_t *addon)
+ 
+ static void Addons_StartJob (void)
+ {
++#ifdef VKQ_IOS
++	/* Apple gives secondary threads 512 KB; updating recurses through
++	 * Addons_CopyLocalFile, ~67 KB of stack per directory level. */
++	SDL_PropertiesID props = SDL_CreateProperties ();
++	SDL_SetPointerProperty (props, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)Addons_Worker);
++	SDL_SetStringProperty (props, SDL_PROP_THREAD_CREATE_NAME_STRING, "Mod download");
++	SDL_SetNumberProperty (props, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 4 * 1024 * 1024);
++	addon_job.thread = props ? SDL_CreateThreadWithProperties (props) : NULL;
++	SDL_DestroyProperties (props);
++#else
+ 	addon_job.thread = SDL_CreateThread (Addons_Worker, "Mod download", NULL);
++#endif
+ 	if (!addon_job.thread)
+ 		q_strlcpy (addon_catalogs[addon_job.source].message, "Could not start download", sizeof (addon_catalogs[0].message));
+ 	addon_revision++;
+@@ -1325,6 +1369,11 @@ void Addons_Init (void)
+ 	{
+ 		int			p = COM_CheckParm (i ? "-q1tools" : "-addons");
+ 		const char *url = p && p + 1 < com_argc ? com_argv[p + 1] : addon_servers[i];
++#ifdef VKQ_IOS
++		/* the iOS shell builds its own argv: take test servers from the environment */
++		if (!p && getenv (i ? "VKQ_Q1TOOLS_URL" : "VKQ_ADDONS_URL"))
++			url = getenv (i ? "VKQ_Q1TOOLS_URL" : "VKQ_ADDONS_URL");
++#endif
+ 		if (!Addons_URL (url) || strlen (url) >= sizeof (addon_urls[i]) - 32)
+ 			url = addon_servers[i];
+ 		q_strlcpy (addon_urls[i], url, sizeof (addon_urls[i]));
+@@ -1332,8 +1381,15 @@ void Addons_Init (void)
+ 		while (len && addon_urls[i][len - 1] == '/')
+ 			addon_urls[i][--len] = 0;
+ 	}
++#ifdef VKQ_IOS
++	if (getenv ("VKQ_NOADDONS"))
++		addon_disabled = true;
++	for (int i = 0; i < com_numbasedirs; i++)
++		IOS_AddonsSweepStages (com_basedirs[i]);
++#else
+ 	if (curl_global_init (CURL_GLOBAL_DEFAULT) != CURLE_OK)
+ 		addon_disabled = true;
++#endif
+ 	Addons_Preload ();
+ }
+ 
+@@ -1350,5 +1406,7 @@ void Addons_Shutdown (void)
+ 	{
+ 		Addons_FreeCatalog (&addon_catalogs[i]);
+ 	}
++#ifndef VKQ_IOS
+ 	curl_global_cleanup ();
++#endif
+ }
