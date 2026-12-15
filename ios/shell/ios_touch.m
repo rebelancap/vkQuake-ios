@@ -125,10 +125,19 @@ static BOOL vkq_mouse_present (void)
 }
 static BOOL vkq_hw_keyboard_present (void)
 {
+#if TARGET_OS_SIMULATOR
+	// The simulator reports the Mac's keyboard; a test that stands in for a bare
+	// phone sets SIMCTL_CHILD_VKQ_NO_HW_KEYBOARD=1.
+	if (getenv ("VKQ_NO_HW_KEYBOARD"))
+		return NO;
+#endif
 	if (@available(iOS 14.0, *))
 		return GCKeyboard.coalescedKeyboard != nil;
 	return NO;
 }
+// Engine query (overlay 0042): menus whose list is searchable by typing only ask
+// for text input when there is a real keyboard to type on.
+int VKQ_iOS_HardwareKeyboard (void) { return vkq_hw_keyboard_present () ? 1 : 0; }
 // Touches that come from a finger (or pencil) — never from a mouse / trackpad.
 // A hardware pointer's clicks reach the engine through SDL's GCMouse path with
 // their own bindings; letting them also land on the touch overlay would make a
@@ -1202,6 +1211,8 @@ void VKQ_iOS_SetTextActive (int active)
 // engine's vid.width IS the drawable width), falling back to the screen's
 // native scale before the renderer has sized its layer. Pushed on change only.
 extern void VKQ_TouchSetConsoleInset (int left_px, int right_px);
+extern void VKQ_TouchSetMenuChrome (int px);
+#define VKQ_CHROME_RIGHT 80 // pt from the left safe edge: 12 margin + 64 pt buttons + 4 gap
 static CAMetalLayer *vkq_find_metal_layer (UIView *v)
 {
 	if ([v.layer isKindOfClass:CAMetalLayer.class])
@@ -1227,6 +1238,7 @@ static void vkq_push_console_inset (UIWindow *win, UIEdgeInsets sa)
 		scale = layer.drawableSize.width / layer.bounds.size.width;
 	if (scale <= 0)
 		scale = win.screen.nativeScale;
+	VKQ_TouchSetMenuChrome ((int)ceil ((sa.left + VKQ_CHROME_RIGHT) * scale));
 	UIInterfaceOrientation o = win.windowScene.interfaceOrientation;
 	CGFloat				   lPts = o == UIInterfaceOrientationLandscapeLeft ? 0 : sa.left;
 	CGFloat				   rPts = o == UIInterfaceOrientationLandscapeRight ? 0 : sa.right;
@@ -1358,6 +1370,13 @@ void VKQ_iOS_UIAction (const char *act, const char *arg)
 				NSLog (@"[vkquake] vkq_ui console: REFUSED - the CONSOLE pill is not on screen");
 			else
 				[g_console sendActionsForControlEvents:UIControlEventTouchUpInside];
+		}
+		else if ([a isEqualToString:@"back"])
+		{
+			if (!g_back || g_back.hidden)
+				NSLog (@"[vkquake] vkq_ui back: REFUSED - the Back button is not on screen");
+			else
+				[g_back sendActionsForControlEvents:UIControlEventTouchUpInside];
 		}
 		else if ([a isEqualToString:@"threefinger"])
 			[g_keyboard threeFingerTap:nil];
@@ -2194,7 +2213,12 @@ static void vkq_build_ui (void)
 				return;
 			}
 			if (g_link) g_link.paused = YES;
-			NSLog (@"[vkquake] scene deactivated — rendering paused");
+			// iOS ends an app with SIGKILL, so the engine's write-on-quit never runs:
+			// save the config now, or every in-game menu option changed this session
+			// is lost. Main thread, between frames; skipped above while immersive.
+			extern void Host_WriteConfiguration (void);
+			Host_WriteConfiguration ();
+			NSLog (@"[vkquake] scene deactivated — rendering paused, config saved");
 		}];
 #ifndef VKQ_VISIONOS
 	if (@available(iOS 14.0, *))

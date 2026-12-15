@@ -1,0 +1,81 @@
+vkquake-ios overlay 0042: upstream 1.38.0's Mods/Levels lists on a touch screen.
+
+- The Mods menu became a text-entry menu (type to search), which raised the
+  on-screen keyboard over half the list whenever it opened. It now asks for text
+  input only when a hardware keyboard is attached; search still works there.
+- The lists grew to 80% of the screen width and ran under the shell's floating
+  Back/gear/console buttons. The shell pushes the buttons' extent
+  (VKQ_TouchSetMenuChrome) and M_ListLayout stays clear of it.
+- Prompts name Back instead of Esc, and "Enter: select" is gone.
+
+--- a/Quake/menu/menu.c
++++ b/Quake/menu/menu.c
+@@ -373,13 +373,29 @@
+ 	float s = M_MenuCanvasScale ();
+ 	*x = (*x - (glwidth - 320 * s) / 2) / s;
+ 	*y = (*y - (glheight - 200 * s) / 2) / s;
++}
++
++#ifdef VKQ_IOS
++// vkquake-ios overlay 0042: the shell's Back/gear/console buttons float over the
++// left edge of every menu. Drawable pixels from the screen edge to their right
++// side, pushed by the shell; 0 where it has none (visionOS).
++static int vkq_menu_chrome;
++void	   VKQ_TouchSetMenuChrome (int px)
++{
++	vkq_menu_chrome = q_max (px, 0);
+ }
++#endif
+ 
+ qboolean M_ListLayout (menulistlayout_t *layout)
+ {
+ 	float	 scale = CLAMP (1.0f, M_GetScale (), q_min ((float)glwidth / 320, (float)glheight / 200));
+ 	// Leave 10% on each side, including the cursor, scrollbar, header and footer.
++#ifdef VKQ_IOS
++	float	 usable = q_min (0.8f * glwidth, (float)(glwidth - 2 * vkq_menu_chrome)); // the list is centred
++	int		 cols = q_max (24, (int)(usable / scale / CHARACTER_SIZE) - 2);
++#else
+ 	int		 cols = q_max (24, (int)(0.8f * glwidth / scale / CHARACTER_SIZE) - 2);
++#endif
+ 	int		 rows = q_max (3, (int)(0.8f * glheight / scale / CHARACTER_SIZE) - 8);
+ 	qboolean changed = cols != layout->cols || rows != layout->rows;
+ 	layout->x = 160 - cols * CHARACTER_SIZE / 2;
+--- a/Quake/menu/mods.c
++++ b/Quake/menu/mods.c
+@@ -396,7 +396,11 @@
+ 		int progress = CLAMP (0, Addons_Progress (), 100);
+ 		y = modinfomenu.y + modinfomenu.lines * 8 - 16;
+ 		M_DrawProgressBar (cbx, x, y, modinfomenu.cols - 2, progress / 100.0f);
++#ifdef VKQ_IOS
++		const char *status = modsmenu.cancelling ? "Cancelling..." : progress == 100 ? "Installing...  Back: cancel" : "Downloading...  Back: cancel";
++#else
+ 		const char *status = modsmenu.cancelling ? "Cancelling..." : progress == 100 ? "Installing...  Esc: cancel" : "Downloading...  Esc: cancel";
++#endif
+ 		M_PrintWhite (cbx, 160 - (int)strlen (status) * 4, y + 16, status);
+ 		return;
+ 	}
+@@ -470,8 +474,10 @@
+ 		M_PrintWhite (cbx, modsmenu.layout.x, footer, modsmenu.search + ofs);
+ 		Draw_Character (cbx, modsmenu.layout.x + (len - ofs) * 8, footer, realtime < modsmenu.error_time ? 11 : 10 + ((int)(realtime * 4) & 1));
+ 	}
++#ifndef VKQ_IOS // a tap selects; there is no Enter key to name
+ 	else
+ 		M_Print (cbx, modsmenu.layout.x, footer, "Enter: select");
++#endif
+ 	M_PrintScroll (cbx, modsmenu.layout.x, footer + 12, modsmenu.layout.cols * 8, Addons_Message (), modsmenu.ticker.scroll_time, true);
+ }
+ 
+@@ -618,6 +624,13 @@
+ 
+ qboolean M_Mods_TextEntry (void)
+ {
++#ifdef VKQ_IOS
++	// type-to-search needs a hardware keyboard: raising the on-screen one here
++	// would cover half the list every time the menu opens (overlay 0042)
++	extern int VKQ_iOS_HardwareKeyboard (void);
++	if (!VKQ_iOS_HardwareKeyboard ())
++		return false;
++#endif
+ 	return !modsmenu.details;
+ }
+ 
