@@ -71,7 +71,7 @@ say   () { printf '%s\n' "$1" | nc -w 3 127.0.0.1 $PORT >/dev/null || true; }
 mark  () { wc -l < "$LOG" | tr -d ' '; }
 since () { tail -n +"$1" "$LOG"; }
 shot  () { xcrun simctl io "$UDID" screenshot "$PFX$1.png" >/dev/null 2>&1 && echo "   shot: $PFX$1.png" || fail "screenshot $1"; }
-autoexec () { printf 'r_indirect 0\ncon_notifytime 0\n' > "$1/autoexec.cfg"; }
+autoexec () { printf 'r_indirect 0\nvolume 0\nbgmvolume 0\ncon_notifytime 0\n' > "$1/autoexec.cfg"; }
 launch () { # launch [extra env assignments...]
 	rm -f "$LOG" "$DOCS/boot.log"
 	env SIMCTL_CHILD_VKQ_CONSOLE_BRIDGE=1 SIMCTL_CHILD_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 \

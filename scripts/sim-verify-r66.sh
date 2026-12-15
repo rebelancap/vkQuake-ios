@@ -83,7 +83,7 @@ if [ "$(cat "$STAMPF" 2>/dev/null || true)" != "$DATASET" ]; then
 fi
 # developer 1 so the dead-trigger rescue messages (Con_DPrintf) reach the log —
 # they are the direct evidence that the root-cause guard fired.
-printf 'r_indirect 0\ndeveloper 1\n' > "$DOCS/rerelease/id1/autoexec.cfg"
+printf 'r_indirect 0\nvolume 0\nbgmvolume 0\ndeveloper 1\n' > "$DOCS/rerelease/id1/autoexec.cfg"
 rm -f "$DOCS/vr-diagnostics.log" "$DOCS/console.log"
 
 echo "== launch"

@@ -92,7 +92,7 @@ if [ "$(cat "$STAMPF" 2>/dev/null || true)" != "$DATASET" ]; then
 	fi
 	printf '%s' "$DATASET" > "$STAMPF"
 fi
-printf 'r_indirect 0\n' > "$DOCS/rerelease/id1/autoexec.cfg"
+printf 'r_indirect 0\nvolume 0\nbgmvolume 0\n' > "$DOCS/rerelease/id1/autoexec.cfg"
 rm -f "$DOCS/vr-diagnostics.log"
 
 echo "== launch"

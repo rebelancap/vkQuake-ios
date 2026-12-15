@@ -87,6 +87,8 @@ shot  () { xcrun simctl io "$UDID" screenshot "$PFX-$1.png" >/dev/null 2>&1 \
 autoexec () {
 	cat > "$1/autoexec.cfg" <<'CFG'
 r_indirect 0
+volume 0
+bgmvolume 0
 developer 1
 con_notifytime 0
 CFG

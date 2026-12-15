@@ -179,6 +179,8 @@ printf 'PRE-EXISTING — the extractor must not overwrite this.\n' > "$GAMEDIR/r
 # hosts, and it is OFF by default in the shipped build.
 cat > "$GAMEDIR/autoexec.cfg" <<CFG
 r_indirect 0
+volume 0
+bgmvolume 0
 cl_mapdownload_allowhttp 1
 cl_mapdownload_bspurl "http://127.0.0.1:$FIXPORT/all/"
 cl_mapdownload_pkgurl "http://127.0.0.1:$FIXPORT/api/"

@@ -148,7 +148,7 @@ for cand in "$ROOT/gamedata/rerelease/hipnotic/pak0.pak" "$ROOT/gamedata/hipnoti
 done
 [ -n "$MODDIR" ] && echo "   mod for the VR mod test: $MODDIR" || echo "   NOTE: no mod pak found under gamedata/ — the VR mod test will be skipped"
 {
-	printf 'r_indirect 0\n'   # sim Metal lacks indirect draws (D-025)
+	printf 'r_indirect 0\nvolume 0\nbgmvolume 0\n'   # sim Metal lacks indirect draws (D-025)
 	# `developer 1` HERE and nowhere else: the per-model viewmodel audit (grip
 	# derivation + muzzle-flash cull) is a Con_DPrintf emitted when a model is
 	# first LOADED and cached, and the attract demo loads every v_*.mdl during

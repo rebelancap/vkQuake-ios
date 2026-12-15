@@ -35,7 +35,7 @@ CONT=$(xcrun simctl get_app_container "$UDID" $BUNDLE data)
 DOCS="$CONT/Documents"
 mkdir -p "$DOCS/rerelease/id1"
 [ -f "$DOCS/rerelease/id1/pak0.pak" ] || cp -c "$ROOT/gamedata/rerelease/id1/pak0.pak" "$DOCS/rerelease/id1/pak0.pak"
-printf 'r_indirect 0\n' > "$DOCS/rerelease/id1/autoexec.cfg" # sim Metal lacks indirect draws (D-025)
+printf 'r_indirect 0\nvolume 0\nbgmvolume 0\n' > "$DOCS/rerelease/id1/autoexec.cfg" # sim Metal lacks indirect draws (D-025)
 
 echo "== launch (bridge + sim MoltenVK accommodations)"
 SIMCTL_CHILD_VKQ_CONSOLE_BRIDGE=1 SIMCTL_CHILD_MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 \

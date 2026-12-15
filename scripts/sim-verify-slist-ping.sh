@@ -74,7 +74,7 @@ CONT=$(xcrun simctl get_app_container "$UDID" $BUNDLE data)
 DOCS="$CONT/Documents"
 mkdir -p "$DOCS/rerelease/id1"
 cp -c "$ROOT/gamedata/rerelease/id1/pak0.pak" "$DOCS/rerelease/id1/pak0.pak" 2>/dev/null || true
-printf 'r_indirect 0\n' > "$DOCS/rerelease/id1/autoexec.cfg"
+printf 'r_indirect 0\nvolume 0\nbgmvolume 0\n' > "$DOCS/rerelease/id1/autoexec.cfg"
 rm -f "$DOCS/console.log"
 
 echo "== launch"

@@ -54,7 +54,7 @@ mkdir -p "$ARTS"
 SLIST_TOP=40                    # SERVER_LIST_TOP_Y
 ROW_H=8                         # CHARACTER_SIZE
 ON_SCREEN=20                    # SERVER_LIST_MAX_ON_SCREEN
-M_MAIN=1; M_MULTIPLAYER=5; M_SLIST=19; M_MODS=20   # enum m_state_e
+M_MAIN=1; M_MULTIPLAYER=5; M_SLIST=20; M_MODS=21   # enum m_state_e
 
 [ -d "$APP" ]   || { echo "FATAL: sim app missing — run scripts/build-sim.sh ios" >&2; exit 1; }
 [ -x "$ORACLE" ] || { echo "FATAL: oracle missing — ninja -C build/oracle" >&2; exit 1; }
@@ -172,6 +172,8 @@ pass "fixture: 24 mod dirs under the basedir (mods list holds 14)"
 # developer 1: the tap-suppression decision is a Con_DPrintf — this run reads it.
 cat > "$GAMEDIR/autoexec.cfg" <<'CFG'
 r_indirect 0
+volume 0
+bgmvolume 0
 developer 1
 con_notifytime 0
 cl_mapdownload 0
@@ -206,6 +208,7 @@ info () { # info <field>   (slist_first | slist_cursor | state | mods_first | sc
 	slist_count) sed -E 's/.*slist=\(first [0-9-]+ cursor [0-9-]+ of ([0-9]+).*/\1/' <<<"$l1" ;;
 	mods_first)  sed -E 's/.*mods=\(first ([0-9-]+).*/\1/'                 <<<"$l1" ;;
 	mods_count)  sed -E 's/.*mods=\(first [0-9-]+ cursor [0-9-]+ of ([0-9]+).*/\1/'  <<<"$l1" ;;
+	bar_x)       sed -E 's/.*scrollbar=\(x ([0-9-]+).*/\1/'                  <<<"$l2" ;;
 	bar_size)    sed -E 's/.*scrollbar=\(x [0-9-]+ y [0-9-]+ size ([0-9]+).*/\1/'    <<<"$l2" ;;
 	scale)       sed -E 's/.*canvas: scale ([0-9.]+).*/\1/'                <<<"$l2" ;;
 	esac
@@ -299,9 +302,10 @@ shot 03-d-gutter-tap-refused
 # ... while a tap ON the bar is still the desktop page jump, never a join
 M=$(mark); SM=$(srvmark)
 BARY=$((SLIST_TOP + 100))
-tap 4 $BARY
+BARX=$(($(info bar_x) + 4))                      # the bar's side and distance are upstream's to move
+tap $BARX $BARY
 JUMPED=$(info slist_first)
-[ "${JUMPED:-0}" -gt 0 ] && pass "(d) a tap ON the bar (x=4) jumped the page to first=$JUMPED" \
+[ "${JUMPED:-0}" -gt 0 ] && pass "(d) a tap ON the bar (x=$BARX) jumped the page to first=$JUMPED" \
 	|| fail "(d) a tap on the bar did nothing (first=$JUMPED)"
 srv_no_player "$SM" && pass "(d) ... and still joined nothing" || fail "(d) the bar tap joined the server"
 shot 04-d-bar-tap-page-jump

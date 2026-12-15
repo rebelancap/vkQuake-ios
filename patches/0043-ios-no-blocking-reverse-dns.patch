@@ -1,0 +1,28 @@
+vkquake-ios overlay 0043: no blocking reverse DNS when joining a server.
+
+Datagram_Connect calls gethostbyaddr twice on the main thread, only to label the
+connection with a host name. When the resolver does not answer, the whole app
+freezes mid-join and the server drops the client (seen on the simulator, in 1.2.4
+as well). iOS/visionOS use the numeric address, as upstream already does for IPv6.
+
+--- a/Quake/net/udp.c
++++ b/Quake/net/udp.c
+@@ -452,6 +452,7 @@
+ 
+ int UDP_GetNameFromAddr (struct qsockaddr *addr, char *name)
+ {
++#ifndef VKQ_IOS // overlay 0043: a blocking lookup on the main thread, for a display label
+ 	if (addr->qsa_family == AF_INET)
+ 	{
+ 		struct hostent *hostentry;
+@@ -463,7 +464,9 @@
+ 			return 0;
+ 		}
+ 	}
+-	else if (addr->qsa_family == AF_INET6)
++	else
++#endif
++		if (addr->qsa_family == AF_INET6)
+ 	{
+ 		// meh, don't bother, its unreliable anyway.
+ 	}
