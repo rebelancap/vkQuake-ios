@@ -30,23 +30,17 @@ CFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=16.0 -O2 -DNDEBUG -fno
 # (/var/mobile/Library/...) that the app can't create. Without it userdir==basedir,
 # so writes go to com_basedir/id1 = the injected Documents/id1 (container-writable).
 DEFS="-DUSE_SDL3 -DVKQ_IOS=1 -DTASK_AFFINITY_NOT_AVAILABLE -D_FILE_OFFSET_BITS=64 -DUSE_CODEC_VORBIS"
-INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/mimalloc -I$DEPS/sdl-prefix/include -I$DEPS/moltenvk/include -I$DEPS/codec-prefix/include"
+INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/third_party/mimalloc -I$DEPS/sdl-prefix/include -I$DEPS/moltenvk/include -I$DEPS/codec-prefix/include"
 
 # codec sources excluded for the spike (no music libs linked)
-EXCLUDE="snd_flac snd_mpg123 snd_opus snd_mp3tag snd_mp3"
+EXCLUDE="Quake/sound/flac.c Quake/sound/mpg123.c Quake/sound/opus.c Quake/sound/mp3tag.c"
 
+# Source list from the oracle's compile_commands.json (scripts/engine-sources.sh):
+# exact Quake/<subsystem>/*.c paths plus the generated SPIR-V/pak .c files; a
+# missing, renamed or duplicate-basename source fails there, loudly.
 srcs=()
-for o in "$ORACLE"/vkquake.p/Quake_*.c.o; do
-  b=$(basename "$o" .c.o); b=${b#Quake_}
-  case " $EXCLUDE " in *" $b "*) continue ;; esac
-  s="$OVERLAY/Quake/$b.c"
-  [ -f "$s" ] || { echo "FATAL: source missing: $s" >&2; exit 1; }
-  srcs+=("$s")
-done
-shopt -s nullglob
-for s in "$ORACLE"/*.frag.c "$ORACLE"/*.vert.c "$ORACLE"/*.comp.c "$ORACLE"/embedded_pak.c; do
-  srcs+=("$s")
-done
+srclist=$("$ROOT/scripts/engine-sources.sh" $EXCLUDE) || exit 1
+while IFS= read -r s; do srcs+=("$s"); done <<< "$srclist"
 
 echo "== compiling ${#srcs[@]} sources for iphoneos/arm64"
 mkdir -p "$OBJ"; rm -f "$OBJ"/*.o

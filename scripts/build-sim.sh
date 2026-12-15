@@ -101,21 +101,15 @@ SDK=$(xcrun --sdk $SDKNAME --show-sdk-path)
 CC=$(xcrun --sdk $SDKNAME -f clang)
 CFLAGS="-isysroot $SDK -target $TRIPLE -O2 -DNDEBUG -fno-omit-frame-pointer -pipe -Wno-implicit-function-declaration"
 DEFS="-DUSE_SDL3 -DVKQ_IOS=1 -DTASK_AFFINITY_NOT_AVAILABLE -D_FILE_OFFSET_BITS=64 -DUSE_CODEC_VORBIS $PLAT_DEFS"
-INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/mimalloc -I$IDEPS/sdl-prefix/include -I$IDEPS/moltenvk/include -I$IDEPS/codec-prefix/include"
-EXCLUDE="snd_flac snd_mpg123 snd_opus snd_mp3tag snd_mp3"
+INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/third_party/mimalloc -I$IDEPS/sdl-prefix/include -I$IDEPS/moltenvk/include -I$IDEPS/codec-prefix/include"
+EXCLUDE="Quake/sound/flac.c Quake/sound/mpg123.c Quake/sound/opus.c Quake/sound/mp3tag.c"
 
+# Source list from the oracle's compile_commands.json (scripts/engine-sources.sh):
+# exact Quake/<subsystem>/*.c paths plus the generated SPIR-V/pak .c files; a
+# missing, renamed or duplicate-basename source fails there, loudly.
 srcs=()
-for o in "$ORACLE"/vkquake.p/Quake_*.c.o; do
-	b=$(basename "$o" .c.o); b=${b#Quake_}
-	case " $EXCLUDE " in *" $b "*) continue ;; esac
-	s="$OVERLAY/Quake/$b.c"
-	[ -f "$s" ] || { echo "FATAL: source missing: $s" >&2; exit 1; }
-	srcs+=("$s")
-done
-shopt -s nullglob
-for s in "$ORACLE"/*.frag.c "$ORACLE"/*.vert.c "$ORACLE"/*.comp.c "$ORACLE"/embedded_pak.c; do
-	srcs+=("$s")
-done
+srclist=$("$ROOT/scripts/engine-sources.sh" $EXCLUDE) || exit 1
+while IFS= read -r s; do srcs+=("$s"); done <<< "$srclist"
 
 echo "== compiling ${#srcs[@]} sources for $SDKNAME/arm64"
 mkdir -p "$OBJ"; rm -f "$OBJ"/*.o

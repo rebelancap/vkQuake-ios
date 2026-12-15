@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vr-make-patch.sh — regenerate an overlay patch from build/src-base (the overlay
 # as it stood BEFORE this round's edits) against build/src-overlay (as it stands
-# now). Usage: vr-make-patch.sh <out.patch> <Quake/file.c> [...]
+# now). Usage: vr-make-patch.sh <out.patch> <Quake/subsystem/file.c> [...]
 #
 # Keeps the same `--- a/... / +++ b/...` shape the other patches use so
 # sync-overlay.sh's `patch -p1 --fuzz=0` applies it identically.

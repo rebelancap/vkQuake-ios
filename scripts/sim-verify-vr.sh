@@ -1018,7 +1018,7 @@ sys.exit(0 if ok else 1)
 PY
 # The structural claim, checked in the SOURCE the build was made from: the
 # fallback function must not mention a hand at all.
-python3 - "$ROOT/build/src-overlay/Quake/gl_vidsdl.c" <<'PY' || FAILED=1
+python3 - "$ROOT/build/src-overlay/Quake/renderer/video_sdl.c" <<'PY' || FAILED=1
 import sys, re
 src = open(sys.argv[1]).read()
 i = src.index("static qboolean VKQ_VR_PlaceViewmodelHead (entity_t *view)")

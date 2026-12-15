@@ -38,23 +38,17 @@ CFLAGS="-isysroot $SDK -target arm64-apple-xros2.0 -O2 -DNDEBUG -fno-omit-frame-
 # @main (ImmersiveSpace requirement), so the engine's main is renamed
 # vkq_engine_main and called by the shell instead of SDL's UIApplicationMain.
 DEFS="-DUSE_SDL3 -DVKQ_IOS=1 -DVKQ_VISIONOS=1 -DVKQ_SWIFT_MAIN=1 -DTASK_AFFINITY_NOT_AVAILABLE -D_FILE_OFFSET_BITS=64 -DUSE_CODEC_VORBIS"
-INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/mimalloc -I$VDEPS/sdl-prefix/include -I$DEPS/moltenvk/include -I$VDEPS/codec-prefix/include"
+INCS="-I$OVERLAY/Quake -I$OVERLAY/Quake/third_party/mimalloc -I$VDEPS/sdl-prefix/include -I$DEPS/moltenvk/include -I$VDEPS/codec-prefix/include"
 
 # ogg/vorbis music IS linked on visionOS (build-visionos-deps.sh); other codecs excluded
-EXCLUDE="snd_flac snd_mpg123 snd_opus snd_mp3tag snd_mp3"
+EXCLUDE="Quake/sound/flac.c Quake/sound/mpg123.c Quake/sound/opus.c Quake/sound/mp3tag.c"
 
+# Source list from the oracle's compile_commands.json (scripts/engine-sources.sh):
+# exact Quake/<subsystem>/*.c paths plus the generated SPIR-V/pak .c files; a
+# missing, renamed or duplicate-basename source fails there, loudly.
 srcs=()
-for o in "$ORACLE"/vkquake.p/Quake_*.c.o; do
-  b=$(basename "$o" .c.o); b=${b#Quake_}
-  case " $EXCLUDE " in *" $b "*) continue ;; esac
-  s="$OVERLAY/Quake/$b.c"
-  [ -f "$s" ] || { echo "FATAL: source missing: $s" >&2; exit 1; }
-  srcs+=("$s")
-done
-shopt -s nullglob
-for s in "$ORACLE"/*.frag.c "$ORACLE"/*.vert.c "$ORACLE"/*.comp.c "$ORACLE"/embedded_pak.c; do
-  srcs+=("$s")
-done
+srclist=$("$ROOT/scripts/engine-sources.sh" $EXCLUDE) || exit 1
+while IFS= read -r s; do srcs+=("$s"); done <<< "$srclist"
 
 echo "== compiling ${#srcs[@]} sources for xros/arm64"
 mkdir -p "$OBJ"; rm -f "$OBJ"/*.o
