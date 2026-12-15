@@ -3,8 +3,8 @@
 ## Current state
 Branch `upstream-1.38.0` (local, NOT pushed, not merged): engine on upstream vkQuake **1.38.0**
 (`34ae0e8f`), overlay 0001-0043 (40 patches) plus 4 SDL patches. iOS and visionOS device apps
-build; all simulator scripts pass. Plists still say 1.2.4 / 60: bump before any publish (next OTA
-dev build is 1.2.4.1). **Public release is still 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) on
+build; all simulator scripts pass. **Dev build 1.2.4.1 (61) is on the OTA hub** (2026-12-15, Remote
+Console included; served IPAs == exports). Next dev build is 1.2.4.2. **Public release is still 1.2.4** (tag `v1.2.4`, build 60, 2026-12-09) on
 `main` = `origin/main`, engine 1.37.0. Local branch `vr-notes-private` holds the unpushed VR docs.
 DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
 
@@ -26,7 +26,9 @@ DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
   MoltenVK on the Mac reports 16. The iPhone/Vision Pro limit was not read.
 - Regression: hwmouse, touchscroll 32, mpdl 33, moddl 69, dp7 14, issue5 19, visionOS 2D/3D,
   vr-quick 34 all pass. Mac timedemos 969/985/1090 frames; speed equals 1.37 within noise.
-- Nothing ran on a physical device.
+- Nothing ran on a physical device yet; 1.2.4.1 is for that.
+- Open question for Austin: list installed mods FIRST in the Mods menu on iOS? (default: keep
+  upstream's order; comparison image artifacts/sim/2026-12-15-mods-order-comparison.png)
 
 ## Earlier round (2026-12-09, later) — v1.2.4 released
 - Austin tested 1.2.3.8 on device ("works well") and chose 1.2.4. Shipped: Drag Fire to Look
@@ -329,7 +331,7 @@ DECISIONS.md and MEASUREMENTS.md are gitignored (local-only).
   commit STATUS.md by path only while agents own the tree.
 
 ## Next steps
-0. 1.38.0: Austin OKs a 1.2.4.1 dev build → bump both plists, publish-ota.sh, then device checks:
+0. 1.38.0: Austin's device checks on 1.2.4.1:
    real-finger use of the Mods menu, a mod download on Wi-Fi/cellular, 3D and VR in the headset
    (present path was re-homed), fps on the iPhone Air. Then merge; release number is Austin's.
 1. Perf on device: SSAO now defaults on for GPUs with subgroup ops, and fresh installs
